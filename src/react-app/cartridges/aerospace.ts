@@ -3,19 +3,26 @@ import type {
 	DomainConfig,
 	EngineeringInsight,
 	InsightSeverity,
+	QueryResult,
+	SessionAnalysis,
 	TelemetryAlert,
+	TelemetryKpi,
+	XRangeFilter,
 } from "../types/telemetry";
 import {
 	type AlertCategoryDef,
 	assembleAlertReport,
 	collectFlagEpisodes,
+	computeAxisRangeStats,
 	computeEpisodeStats,
+	countAxisMatches,
 	countMatchingInEpisode,
 	findExtremeWindow,
 	findFlagClusters,
 	formatAxisRange,
 	formatMetricSuffix,
 	getDominantStringValue,
+	integrateTrapezoid,
 	resolveParams,
 } from "./analysisHelpers";
 
@@ -39,7 +46,291 @@ const AEROSPACE_CONTROLS: ControlDef[] = [
 		defaultValue: 810,
 		unit: "°C",
 	},
+	{
+		id: "turbulenceStdLimit",
+		label: "Turbulence σ",
+		min: 0.04,
+		max: 0.25,
+		step: 0.01,
+		defaultValue: 0.1,
+		unit: "G",
+		format: (v) => `σ > ${v.toFixed(2)} G`,
+	},
+	{
+		id: "aoaLimit",
+		label: "AoA Limit",
+		min: 4.5,
+		max: 7.5,
+		step: 0.25,
+		defaultValue: 6.75,
+		unit: "deg",
+		format: (v) => `${v.toFixed(2)}°`,
+	},
 ];
+
+function analyzeAerospaceSession(
+	result: QueryResult,
+	params: Record<string, number>,
+	rangeFilter?: XRangeFilter,
+): SessionAnalysis {
+	const insights: EngineeringInsight[] = [];
+	const kpis: TelemetryKpi[] = [];
+	const xArr = result.columnData.time_s;
+	if (!xArr || result.rowCount === 0) return { kpis, insights };
+
+	const {
+		gForceLimit: gLimit,
+		egtLimit,
+		turbulenceStdLimit,
+		aoaLimit,
+	} = resolveParams(AEROSPACE_CONTROLS, params);
+
+	// KPI Strip
+	const phaseArr = result.columnData.flight_phase;
+	if (phaseArr) {
+		const { matched: turbPts, total } = countAxisMatches(
+			xArr,
+			result.rowCount,
+			(i) => String(phaseArr[i]) === "Turbulence",
+			rangeFilter,
+		);
+		const phaseCounts = new Map<string, number>();
+		for (let i = 0; i < Math.min(result.rowCount, xArr.length, phaseArr.length); i++) {
+			const xv = Number(xArr[i]);
+			if (!Number.isFinite(xv)) continue;
+			if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) continue;
+			const p = String(phaseArr[i] ?? "");
+			if (p) phaseCounts.set(p, (phaseCounts.get(p) ?? 0) + 1);
+		}
+		let topPhase = "Cruise";
+		let topCount = 0;
+		for (const [phase, cnt] of phaseCounts) {
+			if (cnt > topCount) {
+				topCount = cnt;
+				topPhase = phase;
+			}
+		}
+		const turbPct = total > 0 ? (turbPts / total) * 100 : 0;
+		kpis.push({
+			id: "aero-kpi-phase",
+			label: "Dominant Phase",
+			value: topPhase,
+			detail: `Turb ${turbPct.toFixed(1)}% (σ > ${turbulenceStdLimit.toFixed(2)} G)`,
+			tone: turbPct > 15 ? "warning" : "neutral",
+		});
+	}
+
+	const altStats = computeAxisRangeStats(
+		result.columnData.altitude_ft,
+		xArr,
+		result.rowCount,
+		rangeFilter,
+	);
+	const machStats = computeAxisRangeStats(
+		result.columnData.mach,
+		xArr,
+		result.rowCount,
+		rangeFilter,
+	);
+	if (altStats) {
+		kpis.push({
+			id: "aero-kpi-alt",
+			label: "Peak Altitude",
+			value: `${Math.round(altStats.max).toLocaleString()} ft`,
+			detail: machStats ? `Max M${machStats.max.toFixed(2)}` : undefined,
+			tone: "neutral",
+		});
+	}
+
+	const gStats = computeAxisRangeStats(
+		result.columnData.g_force,
+		xArr,
+		result.rowCount,
+		rangeFilter,
+	);
+	if (gStats) {
+		const gDelta = gLimit - 1.0;
+		const breached = gStats.max > gLimit || gStats.min < 1.0 - gDelta;
+		kpis.push({
+			id: "aero-kpi-g",
+			label: "G-Load Envelope",
+			value: `${gStats.min.toFixed(2)}–${gStats.max.toFixed(2)} G`,
+			detail: `Limit ±${gLimit.toFixed(2)} G`,
+			tone: breached ? "critical" : "positive",
+		});
+	}
+
+	const fuelBurnLb = integrateTrapezoid(
+		xArr,
+		result.columnData.fuel_flow_pph,
+		result.rowCount,
+		1 / 3600,
+		rangeFilter,
+	);
+	if (fuelBurnLb !== null) {
+		kpis.push({
+			id: "aero-kpi-fuel",
+			label: "Est. Fuel Burn",
+			value: `${Math.round(fuelBurnLb).toLocaleString()} lb`,
+			detail: `${Math.round(fuelBurnLb * 0.453592).toLocaleString()} kg`,
+			tone: "neutral",
+		});
+	}
+
+	// Engineering POIs (slice-aware)
+	const cruiseBounds = { minX: 400, maxX: 2600 };
+	const cruiseAnomaly = findFlagClusters(
+		xArr,
+		result.columnData.is_anomaly,
+		result.columnData.g_force,
+		result.rowCount,
+		80,
+		60,
+		"max",
+		rangeFilter,
+	).find((c) => c.startX >= 400 && c.endX <= 2600);
+
+	const turbPeak =
+		cruiseAnomaly ??
+		findExtremeWindow(
+			xArr,
+			result.columnData.g_force,
+			result.rowCount,
+			"max",
+			120,
+			cruiseBounds,
+			rangeFilter,
+		);
+
+	if (turbPeak) {
+		insights.push({
+			id: "aero-turbulence",
+			title: "Cruise Clear-Air Turbulence",
+			severity: turbPeak.peakValue > gLimit ? "critical" : "warning",
+			metricBadge: `${turbPeak.peakValue.toFixed(2)} G peak`,
+			startX: turbPeak.startX,
+			endX: turbPeak.endX,
+			peakIndex: turbPeak.peakIndex,
+			issue: `Rapid vertical load oscillation exceeds the ±${gLimit.toFixed(2)} G envelope in cruise, elevating airframe fatigue and stall-margin variance.`,
+			solutions:
+				"Slow to turbulence penetration speed (Va / M0.76), request a ±2,000 ft flight level change out of shear layer, and stabilize thrust manually.",
+		});
+	}
+
+	const egtPeak = findExtremeWindow(
+		xArr,
+		result.columnData.egt_c,
+		result.rowCount,
+		"max",
+		90,
+		undefined,
+		rangeFilter,
+	);
+	if (egtPeak) {
+		insights.push({
+			id: "aero-egt-peak",
+			title: "Exhaust Gas Over-Temp Excursion",
+			severity: egtPeak.peakValue > egtLimit ? "critical" : "info",
+			metricBadge: `${egtPeak.peakValue.toFixed(0)} °C (limit ${egtLimit} °C)`,
+			startX: egtPeak.startX,
+			endX: egtPeak.endX,
+			peakIndex: egtPeak.peakIndex,
+			issue:
+				egtPeak.peakValue > egtLimit
+					? `EGT rises ${(egtPeak.peakValue - egtLimit).toFixed(0)} °C above the ${egtLimit} °C threshold, accelerating high-pressure turbine blade thermal creep.`
+					: `Peak EGT remains within the ${egtLimit} °C limit, though localized thermal loading peaks under sustained high thrust.`,
+			solutions:
+				"Reduce thrust setting from MCT to climb/cruise derate, shed non-essential bleed-air loads, and schedule hot-section borescope inspection.",
+		});
+	}
+
+	const aoaPeak = findExtremeWindow(
+		xArr,
+		result.columnData.aoa_deg,
+		result.rowCount,
+		"max",
+		70,
+		undefined,
+		rangeFilter,
+	);
+	if (aoaPeak) {
+		const phaseText = phaseArr?.[aoaPeak.peakIndex]
+			? ` · ${String(phaseArr[aoaPeak.peakIndex])}`
+			: "";
+		const exceedsAoa = aoaPeak.peakValue > aoaLimit;
+		insights.push({
+			id: "aero-aoa-peak",
+			title: exceedsAoa ? "High-Alpha AoA Exceedance" : "Peak Angle of Attack",
+			severity: exceedsAoa ? "warning" : "info",
+			metricBadge: `${aoaPeak.peakValue.toFixed(2)}° (limit ${aoaLimit.toFixed(2)}°)${phaseText}`,
+			startX: aoaPeak.startX,
+			endX: aoaPeak.endX,
+			peakIndex: aoaPeak.peakIndex,
+			issue: exceedsAoa
+				? `Angle of attack reaches ${aoaPeak.peakValue.toFixed(2)}° (> ${aoaLimit.toFixed(2)}° limit), eroding stall margin under pitch rotation or gust load.`
+				: `Peak angle of attack stays within the ${aoaLimit.toFixed(2)}° envelope at ${aoaPeak.peakValue.toFixed(2)}°.`,
+			solutions:
+				"Trim pitch attitude smoothly, verify airspeed stays above Vls + 15 kts in gusts, and avoid abrupt flare back-pressure.",
+		});
+	}
+
+	const takeoffEgt = findExtremeWindow(
+		xArr,
+		result.columnData.egt_c,
+		result.rowCount,
+		"max",
+		75,
+		{ minX: 0, maxX: 300 },
+		rangeFilter,
+	);
+	if (takeoffEgt) {
+		const n1Text = formatMetricSuffix(
+			result.columnData.n1_pct,
+			takeoffEgt.peakIndex,
+			(v) => `${v.toFixed(0)}% N1`,
+		);
+		insights.push({
+			id: "aero-takeoff-thermal",
+			title: "Takeoff Thrust Thermal Peak",
+			severity: takeoffEgt.peakValue > egtLimit ? "warning" : "info",
+			metricBadge: `${takeoffEgt.peakValue.toFixed(0)} °C${n1Text}`,
+			startX: takeoffEgt.startX,
+			endX: takeoffEgt.endX,
+			peakIndex: takeoffEgt.peakIndex,
+			issue:
+				"High takeoff N1 power in dense low-altitude air drives elevated EGT and peak fuel-burn rate during initial climb.",
+			solutions:
+				"Use assumed-temperature flex takeoff derate when runway margin permits and engage climb thrust promptly at acceleration altitude.",
+		});
+	}
+
+	const landingG = findExtremeWindow(
+		xArr,
+		result.columnData.g_force,
+		result.rowCount,
+		"max",
+		60,
+		{ minX: 2650, maxX: 3000 },
+		rangeFilter,
+	);
+	if (landingG) {
+		insights.push({
+			id: "aero-touchdown",
+			title: "Landing Flare & Touchdown Spike",
+			severity: landingG.peakValue > gLimit ? "warning" : "info",
+			metricBadge: `${landingG.peakValue.toFixed(2)} G touchdown`,
+			startX: landingG.startX,
+			endX: landingG.endX,
+			peakIndex: landingG.peakIndex,
+			issue:
+				"Firm touchdown sink rate followed by reverse-thrust spool-up concentrates shock loads on main landing gear and raises EGT.",
+			solutions:
+				"Initiate flare slightly earlier around 30 ft RA, hold nose attitude smoothly through touchdown, and modulate reverse thrust cleanly.",
+		});
+	}
+
+	return { kpis, insights };
+}
 
 export const aerospaceCartridge: DomainConfig = {
 	id: "aerospace",
@@ -243,10 +534,12 @@ SELECT
 FROM seq;
 `.trim(),
 	buildQuery: (params) => {
-		const { gForceLimit: gLimit, egtLimit } = resolveParams(
-			AEROSPACE_CONTROLS,
-			params,
-		);
+		const {
+			gForceLimit: gLimit,
+			egtLimit,
+			turbulenceStdLimit,
+			aoaLimit,
+		} = resolveParams(AEROSPACE_CONTROLS, params);
 
 		return `WITH windowed AS (
 	SELECT
@@ -296,146 +589,26 @@ SELECT
 	CASE
 		WHEN time_s < 180.0 THEN 'Takeoff'
 		WHEN time_s > 2780.0 THEN 'Landing'
-		WHEN g_volatility > 0.10 THEN 'Turbulence'
+		WHEN g_volatility > ${turbulenceStdLimit.toFixed(2)} THEN 'Turbulence'
 		WHEN delta_alt > 45.0 THEN 'Climb'
 		WHEN delta_alt < -45.0 THEN 'Descent'
 		ELSE 'Cruise'
 	END AS flight_phase,
 	CASE
-		WHEN ABS(g_force - 1.0) > ${(gLimit - 1.0).toFixed(2)} OR egt_c > ${egtLimit}
+		WHEN ABS(g_force - 1.0) > ${(gLimit - 1.0).toFixed(2)}
+			OR egt_c > ${egtLimit}
+			OR aoa_deg > ${aoaLimit.toFixed(2)}
 		THEN 1 ELSE 0
 	END AS is_anomaly
 FROM windowed
 ORDER BY time_s;`;
 	},
-	analyzeResults: (result, params) => {
-		const insights: EngineeringInsight[] = [];
-		const xArr = result.columnData.time_s;
-		if (!xArr || result.rowCount === 0) return insights;
-
-		const { gForceLimit: gLimit, egtLimit } = resolveParams(
-			AEROSPACE_CONTROLS,
-			params,
-		);
-
-		const cruiseAnomaly = findFlagClusters(
-			xArr,
-			result.columnData.is_anomaly,
-			result.columnData.g_force,
-			result.rowCount,
-			80,
-			60,
-			"max",
-		).find((c) => c.startX >= 400 && c.endX <= 2600);
-
-		const turbPeak =
-			cruiseAnomaly ??
-			findExtremeWindow(
-				xArr,
-				result.columnData.g_force,
-				result.rowCount,
-				"max",
-				120,
-				{ minX: 400, maxX: 2500 },
-			);
-
-		if (turbPeak) {
-			insights.push({
-				id: "aero-turbulence",
-				title: "Cruise Clear-Air Turbulence",
-				severity: turbPeak.peakValue > gLimit ? "critical" : "warning",
-				metricBadge: `${turbPeak.peakValue.toFixed(2)} G peak`,
-				startX: turbPeak.startX,
-				endX: turbPeak.endX,
-				peakIndex: turbPeak.peakIndex,
-				issue: `Rapid vertical load oscillation exceeds the ±${gLimit.toFixed(2)} G envelope in cruise, elevating airframe fatigue and stall-margin variance.`,
-				solutions:
-					"Slow to turbulence penetration speed (Va / M0.76), request a ±2,000 ft flight level change out of shear layer, and stabilize thrust manually.",
-			});
-		}
-
-		const egtPeak = findExtremeWindow(
-			xArr,
-			result.columnData.egt_c,
-			result.rowCount,
-			"max",
-			90,
-		);
-		if (egtPeak) {
-			insights.push({
-				id: "aero-egt-peak",
-				title: "Exhaust Gas Over-Temp Excursion",
-				severity: egtPeak.peakValue > egtLimit ? "critical" : "info",
-				metricBadge: `${egtPeak.peakValue.toFixed(0)} °C (limit ${egtLimit} °C)`,
-				startX: egtPeak.startX,
-				endX: egtPeak.endX,
-				peakIndex: egtPeak.peakIndex,
-				issue:
-					egtPeak.peakValue > egtLimit
-						? `EGT rises ${(egtPeak.peakValue - egtLimit).toFixed(0)} °C above the ${egtLimit} °C threshold, accelerating high-pressure turbine blade thermal creep.`
-						: `Peak EGT remains within the ${egtLimit} °C limit, though localized thermal loading peaks under sustained high thrust.`,
-				solutions:
-					"Reduce thrust setting from MCT to climb/cruise derate, shed non-essential bleed-air loads, and schedule hot-section borescope inspection.",
-			});
-		}
-
-		const takeoffEgt = findExtremeWindow(
-			xArr,
-			result.columnData.egt_c,
-			result.rowCount,
-			"max",
-			75,
-			{ minX: 0, maxX: 300 },
-		);
-		if (takeoffEgt) {
-			const n1Text = formatMetricSuffix(
-				result.columnData.n1_pct,
-				takeoffEgt.peakIndex,
-				(v) => `${v.toFixed(0)}% N1`,
-			);
-			insights.push({
-				id: "aero-takeoff-thermal",
-				title: "Takeoff Thrust Thermal Peak",
-				severity: takeoffEgt.peakValue > egtLimit ? "warning" : "info",
-				metricBadge: `${takeoffEgt.peakValue.toFixed(0)} °C${n1Text}`,
-				startX: takeoffEgt.startX,
-				endX: takeoffEgt.endX,
-				peakIndex: takeoffEgt.peakIndex,
-				issue:
-					"High takeoff N1 power in dense low-altitude air drives elevated EGT and peak fuel-burn rate during initial climb.",
-				solutions:
-					"Use assumed-temperature flex takeoff derate when runway margin permits and engage climb thrust promptly at acceleration altitude.",
-			});
-		}
-
-		const landingG = findExtremeWindow(
-			xArr,
-			result.columnData.g_force,
-			result.rowCount,
-			"max",
-			60,
-			{ minX: 2650, maxX: 3000 },
-		);
-		if (landingG) {
-			insights.push({
-				id: "aero-touchdown",
-				title: "Landing Flare & Touchdown Spike",
-				severity: landingG.peakValue > gLimit ? "warning" : "info",
-				metricBadge: `${landingG.peakValue.toFixed(2)} G touchdown`,
-				startX: landingG.startX,
-				endX: landingG.endX,
-				peakIndex: landingG.peakIndex,
-				issue:
-					"Firm touchdown sink rate followed by reverse-thrust spool-up concentrates shock loads on main landing gear and raises EGT.",
-				solutions:
-					"Initiate flare slightly earlier around 30 ft RA, hold nose attitude smoothly through touchdown, and modulate reverse thrust cleanly.",
-			});
-		}
-
-		return insights;
-	},
+	analyzeResults: (result, params) =>
+		analyzeAerospaceSession(result, params).insights,
+	analyzeSession: (result, params, rangeFilter) =>
+		analyzeAerospaceSession(result, params, rangeFilter),
 	analyzeAlerts: (result, params, rangeFilter) => {
-		const { gForceLimit: gLimit, egtLimit } = resolveParams(
+		const { gForceLimit: gLimit, egtLimit, aoaLimit } = resolveParams(
 			AEROSPACE_CONTROLS,
 			params,
 		);
@@ -445,6 +618,7 @@ ORDER BY time_s;`;
 		const flagArr = result.columnData.is_anomaly;
 		const gArr = result.columnData.g_force;
 		const egtArr = result.columnData.egt_c;
+		const aoaArr = result.columnData.aoa_deg;
 		const phaseArr = result.columnData.flight_phase;
 
 		const categoryDefs: Record<string, AlertCategoryDef> = {
@@ -468,6 +642,11 @@ ORDER BY time_s;`;
 				description: `Vertical deceleration impulse during approach flare or touchdown exceeds the ${gLimit.toFixed(2)} G structural limit.`,
 				severity: "warning",
 			},
+			"aoa-high-alpha": {
+				label: "High-Alpha AoA Exceedance",
+				description: `Angle of attack exceeds ${aoaLimit.toFixed(2)}°, narrowing stall margin during rotation, climb, or flare.`,
+				severity: "warning",
+			},
 			"anomaly-flag": {
 				label: "Flight Telemetry Anomaly",
 				description: "Samples flagged with is_anomaly = 1 under active flight rules.",
@@ -479,13 +658,14 @@ ORDER BY time_s;`;
 			"egt-overtemp",
 			"landing-g-spike",
 			"g-load-turbulence",
+			"aoa-high-alpha",
 			"anomaly-flag",
 		];
 
 		const episodes = collectFlagEpisodes(
 			xArr,
 			flagArr,
-			gArr ?? egtArr,
+			gArr ?? egtArr ?? aoaArr,
 			result.rowCount,
 			15,
 			60,
@@ -496,6 +676,7 @@ ORDER BY time_s;`;
 		const alerts: TelemetryAlert[] = episodes.map((ep, idx) => {
 			const gStats = computeEpisodeStats(gArr, ep.indices);
 			const egtStats = computeEpisodeStats(egtArr, ep.indices);
+			const aoaStats = computeEpisodeStats(aoaArr, ep.indices);
 			const altStats = computeEpisodeStats(
 				result.columnData.altitude_ft,
 				ep.indices,
@@ -515,6 +696,12 @@ ORDER BY time_s;`;
 						return Number.isFinite(v) && v > egtLimit;
 					})
 				: 0;
+			const aoaCount = aoaArr
+				? countMatchingInEpisode(ep.indices, (i) => {
+						const v = Number(aoaArr[i]);
+						return Number.isFinite(v) && v > aoaLimit;
+					})
+				: 0;
 
 			// Pick worst anomaly index within episode based on active violation type
 			let peakIndex = ep.peakIndex;
@@ -524,6 +711,15 @@ ORDER BY time_s;`;
 					const v = Number(egtArr[i]);
 					if (Number.isFinite(v) && v > bestEgt) {
 						bestEgt = v;
+						peakIndex = i;
+					}
+				}
+			} else if (aoaCount > 0 && gCount === 0 && egtCount === 0 && aoaArr) {
+				let bestAoa = Number.NEGATIVE_INFINITY;
+				for (const i of ep.indices) {
+					const v = Number(aoaArr[i]);
+					if (Number.isFinite(v) && v > bestAoa) {
+						bestAoa = v;
 						peakIndex = i;
 					}
 				}
@@ -567,7 +763,7 @@ ORDER BY time_s;`;
 			let metricBadge = `${ep.pointCount} pts`;
 			let explanation = `${ep.pointCount.toLocaleString()} samples across ${rangeText} triggered the anomaly flag.`;
 			let cause =
-				"Telemetry exceeded configured structural G-load or propulsion EGT thresholds.";
+				"Telemetry exceeded configured structural G-load, AoA, or propulsion EGT thresholds.";
 			let recommendation =
 				"Review flight phase context and cross-check airspeed, thrust setting, and vertical speed.";
 
@@ -586,7 +782,7 @@ ORDER BY time_s;`;
 				severity = over >= 35 ? "critical" : "warning";
 				title = `${dominantPhase ?? "Engine"} EGT Over-Temperature`;
 				metricBadge = `${egtStats.max.toFixed(0)} °C (+${over.toFixed(0)} °C)`;
-				explanation = `${egtCount.toLocaleString()} samples across ${rangeText} exceeded the ${egtLimit} °C EGT threshold, peaking at ${egtStats.max.toFixed(1)} °C.`;
+				explanation = `${egtCount.toLocaleString()} samples across ${rangeText} exceeded the ${egtLimit} °C EGT threshold, peaking at ${egtStats.max.toFixed(1)} °C${aoaCount > 0 && aoaStats ? ` (with AoA reaching ${aoaStats.max.toFixed(2)}°)` : ""}.`;
 				cause = `High thrust demand${n1Stats ? ` (up to ${n1Stats.max.toFixed(0)}% N1)` : ""}${dominantPhase === "Takeoff" ? " during dense low-altitude takeoff climb" : ""} elevated turbine exhaust temperatures past continuous margin.`;
 				recommendation =
 					"Reduce thrust from MCT to climb/cruise derate, shed non-essential bleed-air loads, and schedule hot-section borescope inspection if margin exceeded by > 30 °C.";
@@ -604,13 +800,23 @@ ORDER BY time_s;`;
 						? gStats.max
 						: gStats.min;
 				metricBadge = `${peakDisp.toFixed(2)} G`;
-				explanation = `${gCount.toLocaleString()} samples across ${rangeText} exited the ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G band; load factor ${gDescription}.`;
+				explanation = `${gCount.toLocaleString()} samples across ${rangeText} exited the ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G band; load factor ${gDescription}${aoaCount > 0 && aoaStats ? ` (peak AoA ${aoaStats.max.toFixed(2)}°)` : ""}.`;
 				cause = isLanding
 					? "Firm sink rate on final approach concentrated vertical shock into main landing gear during touchdown and reverse-thrust spool-up."
 					: "Clear-air turbulence wind shear drove rapid vertical acceleration oscillations outside normal structural comfort limits.";
 				recommendation = isLanding
 					? "Initiate flare slightly earlier near 30 ft RA, hold pitch attitude smoothly through touchdown, and inspect landing gear load logs."
 					: "Slow to Va turbulence penetration speed, disengage aggressive altitude-hold autopilot modes if needed, and exit the shear altitude band.";
+			} else if (aoaCount > 0 && aoaStats) {
+				categoryId = "aoa-high-alpha";
+				const overAoa = aoaStats.max - aoaLimit;
+				severity = overAoa >= 0.6 ? "critical" : "warning";
+				title = `${dominantPhase ?? "Flight"} High-Alpha AoA Excursion`;
+				metricBadge = `${aoaStats.max.toFixed(2)}° (+${overAoa.toFixed(2)}°)`;
+				explanation = `${aoaCount.toLocaleString()} samples across ${rangeText} exceeded the ${aoaLimit.toFixed(2)}° AoA limit, peaking at ${aoaStats.max.toFixed(2)}°.`;
+				cause = `Pitch demand during ${dominantPhase ?? "climb/rotation"} increased angle of attack above the ${aoaLimit.toFixed(2)}° protection threshold.`;
+				recommendation =
+					"Lower nose pitch smoothly or add thrust to increase airspeed and restore stall-margin headroom.";
 			}
 
 			const facts: Array<{ label: string; value: string }> = [
@@ -628,6 +834,12 @@ ORDER BY time_s;`;
 				facts.push({
 					label: "Peak EGT",
 					value: `${egtStats.max.toFixed(0)} °C`,
+				});
+			}
+			if (aoaStats) {
+				facts.push({
+					label: "Peak AoA",
+					value: `${aoaStats.max.toFixed(2)}°`,
 				});
 			}
 			if (altStats) {
@@ -650,7 +862,7 @@ ORDER BY time_s;`;
 				focusEndX: ep.endX,
 				peakIndex,
 				metricBadge,
-				thresholdLabel: `Limits: ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G | EGT ≤ ${egtLimit} °C`,
+				thresholdLabel: `Limits: ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G | EGT ≤ ${egtLimit} °C | AoA ≤ ${aoaLimit.toFixed(2)}°`,
 				telemetryFacts: facts,
 				explanation,
 				cause,
@@ -660,7 +872,7 @@ ORDER BY time_s;`;
 
 		return assembleAlertReport(
 			"Flight Anomaly Alerts",
-			`Flagged when |g_force − 1.0| > ${gDeltaLimit.toFixed(2)} G (${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G band) OR egt_c > ${egtLimit} °C`,
+			`Flagged when |g_force − 1.0| > ${gDeltaLimit.toFixed(2)} G (${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G band) OR egt_c > ${egtLimit} °C OR aoa_deg > ${aoaLimit.toFixed(2)}°`,
 			categoryDefs,
 			categoryOrder,
 			alerts,
