@@ -22,6 +22,10 @@
 
 **TelemetrySQL** turns your browser into a local analytical engine. Using **DuckDB-Wasm** inside a Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database.
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="TelemetrySQL Workbench showing PitWall SQL with synchronized spatial circuit projection, stacked time-series traces, Engineer's Analysis points of interest, and live DuckDB-Wasm SQL" width="100%" />
+</p>
+
 ## Domains (Swappable Cartridges)
 
 | Cartridge | Dataset | DuckDB Showcase | Controls |
