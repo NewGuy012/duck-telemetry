@@ -21,9 +21,10 @@ const ARROW_DECIMAL = 7;
 const TRUSTED_CDN_ORIGIN = "https://cdn.jsdelivr.net";
 const TRUSTED_CDN_PATH_PREFIX = `/npm/@duckdb/duckdb-wasm@${duckdb.PACKAGE_VERSION}/dist/`;
 const QUERY_TIMEOUT_MS = 15_000;
+const MAX_RESULT_ROWS = 250_000;
 
 interface ArrowVectorLike {
-	type: { typeId: number };
+	type: { typeId: number; scale?: number };
 	nullCount: number;
 	get(index: number): unknown;
 	toArray(): ArrayLike<unknown>;
@@ -179,6 +180,34 @@ async function queryWithTimeout<T>(
 	}
 }
 
+function decodeArrowDecimal(val: unknown, scale = 0): number {
+	if (typeof val === "number") return val;
+	if (typeof val === "bigint") return Number(val) / 10 ** scale;
+	if (val instanceof Uint32Array && val.length > 0) {
+		let acc = 0n;
+		for (let i = val.length - 1; i >= 0; i--) {
+			acc = (acc << 32n) | BigInt(val[i]);
+		}
+		if ((val[val.length - 1] & 0x80000000) !== 0) {
+			acc -= 1n << BigInt(val.length * 32);
+		}
+		return Number(acc) / 10 ** scale;
+	}
+	return Number(val);
+}
+
+function formatArrowCell(val: unknown): string {
+	if (val === null || val === undefined) return "";
+	if (typeof val === "object") {
+		try {
+			return JSON.stringify(val, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+		} catch {
+			return String(val);
+		}
+	}
+	return String(val);
+}
+
 function extractColumn(
 	vector: ArrowVectorLike,
 	rowCount: number,
@@ -197,34 +226,30 @@ function extractColumn(
 	if (typeId === ARROW_INT || typeId === ARROW_FLOAT || typeId === ARROW_DECIMAL) {
 		if (vector.nullCount === 0 && typeId !== ARROW_DECIMAL) {
 			const raw = vector.toArray();
-			if (raw instanceof Float64Array && raw.length === rowCount) {
-				return raw;
-			}
-			if (
-				(ArrayBuffer.isView(raw) || Array.isArray(raw)) &&
-				raw.length === rowCount
-			) {
+			if (raw instanceof Float64Array && raw.length === rowCount) return raw;
+			if ((ArrayBuffer.isView(raw) || Array.isArray(raw)) && raw.length === rowCount) {
 				const out = new Float64Array(rowCount);
-				for (let i = 0; i < rowCount; i++) {
-					out[i] = Number(raw[i]);
-				}
+				for (let i = 0; i < rowCount; i++) out[i] = Number(raw[i]);
 				return out;
 			}
 		}
 
+		const scale = vector.type?.scale ?? 0;
 		const out = new Float64Array(rowCount);
 		for (let i = 0; i < rowCount; i++) {
 			const val = vector.get(i);
-			out[i] = val === null || val === undefined ? Number.NaN : Number(val);
+			out[i] =
+				val === null || val === undefined
+					? Number.NaN
+					: typeId === ARROW_DECIMAL
+						? decodeArrowDecimal(val, scale)
+						: Number(val);
 		}
 		return out;
 	}
 
 	const strings: string[] = new Array(rowCount);
-	for (let i = 0; i < rowCount; i++) {
-		const val = vector.get(i);
-		strings[i] = val === null || val === undefined ? "" : String(val);
-	}
+	for (let i = 0; i < rowCount; i++) strings[i] = formatArrowCell(vector.get(i));
 	return strings;
 }
 
@@ -251,6 +276,11 @@ export async function runDuckDBQuery(sql: string): Promise<QueryResult> {
 		const executionTimeMs = performance.now() - startedAt;
 
 		const rowCount = table.numRows;
+		if (rowCount > MAX_RESULT_ROWS) {
+			throw new Error(
+				`Query returned ${rowCount.toLocaleString()} rows (limit ${MAX_RESULT_ROWS.toLocaleString()}). Add a LIMIT or aggregation.`,
+			);
+		}
 		const columns: string[] = [];
 		const columnData: Record<string, TelemetryColumn> = Object.create(null);
 		const seen = new Map<string, number>();

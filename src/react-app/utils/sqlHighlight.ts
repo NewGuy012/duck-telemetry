@@ -13,23 +13,29 @@ export interface SqlToken {
 }
 
 const SQL_KEYWORDS = new Set(
-	"SELECT FROM WHERE WITH AS JOIN ASOF LEFT RIGHT INNER OUTER CROSS ON AND OR NOT CASE WHEN THEN ELSE END OVER PARTITION BY ORDER GROUP HAVING LIMIT OFFSET ROWS RANGE BETWEEN PRECEDING FOLLOWING UNBOUNDED CURRENT ROW ASC DESC CREATE REPLACE TABLE DISTINCT IN IS NULL TRUE FALSE UNION ALL CAST EXPLAIN ANALYZE DESCRIBE SHOW SUMMARIZE VALUES".split(
+	"SELECT FROM WHERE WITH AS JOIN ASOF LEFT RIGHT INNER OUTER CROSS ON USING AND OR NOT CASE WHEN THEN ELSE END OVER PARTITION BY ORDER GROUP HAVING QUALIFY WINDOW FILTER LIMIT OFFSET ROWS RANGE BETWEEN PRECEDING FOLLOWING UNBOUNDED CURRENT ROW ASC DESC CREATE REPLACE TABLE DISTINCT IN IS NULL TRUE FALSE UNION ALL CAST EXPLAIN ANALYZE DESCRIBE SHOW SUMMARIZE VALUES PIVOT UNPIVOT COLUMNS EXCLUDE".split(
 		" ",
 	),
 );
 
 const SQL_FUNCTIONS = new Set(
-	"AVG SUM MIN MAX COUNT LAG LEAD ROW_NUMBER ROUND ABS FLOOR CEIL COALESCE NULLIF GREATEST LEAST POWER SQRT SIN COS EXP PI GENERATE_SERIES STDDEV QUANTILE_CONT VERSION".split(
+	"AVG SUM MIN MAX COUNT LAG LEAD ROW_NUMBER ROUND ABS FLOOR CEIL COALESCE NULLIF GREATEST LEAST POWER SQRT SIN COS EXP PI GENERATE_SERIES STDDEV QUANTILE_CONT APPROX_QUANTILE MEDIAN ARG_MAX ARG_MIN TIME_BUCKET REGR_SLOPE REGR_R2 CORR HISTOGRAM FIRST LAST VERSION".split(
 		" ",
 	),
 );
 
 const INNER_READ_ONLY_KEYWORDS = new Set(
-	"SELECT WITH VALUES FROM TABLE DESCRIBE DESC SHOW SUMMARIZE".split(" "),
+	"SELECT WITH VALUES FROM TABLE DESCRIBE DESC SHOW SUMMARIZE PIVOT UNPIVOT".split(" "),
 );
 
+const SUMMARIZABLE_KEYWORDS = new Set(
+	"SELECT WITH VALUES FROM TABLE PIVOT UNPIVOT".split(" "),
+);
+
+export const MAX_SQL_LENGTH = 32_768;
+
 export const READ_ONLY_SQL_ERROR =
-	"Custom SQL allows a single read-only query (SELECT, WITH, VALUES, EXPLAIN, DESCRIBE, SHOW, SUMMARIZE).";
+	"Custom SQL allows a single read-only query (SELECT, WITH, VALUES, PIVOT, EXPLAIN, DESCRIBE, SHOW, SUMMARIZE).";
 
 const TOKEN_CLASSES: Record<SqlTokenType, string> = {
 	keyword: "text-cyan-700 dark:text-cyan-300 font-medium",
@@ -196,6 +202,9 @@ function parseSingleReadOnly(sql: string): {
 	cleaned: string;
 	firstKeyword: string;
 } {
+	if (sql.length > MAX_SQL_LENGTH) {
+		throw new Error(`SQL query exceeds ${MAX_SQL_LENGTH.toLocaleString()} character limit.`);
+	}
 	const { tokens, unterminated } = scanSql(sql);
 	if (unterminated) {
 		throw new Error("Unterminated SQL string or comment.");
@@ -266,4 +275,18 @@ export function isReadOnlyStatement(sql: string): boolean {
 export function prepareExplainSql(sql: string): string {
 	const { cleaned, firstKeyword } = parseSingleReadOnly(sql);
 	return firstKeyword === "EXPLAIN" ? cleaned : `EXPLAIN ${cleaned}`;
+}
+
+/** Returns the normalized leading SQL keyword for a validated read-only query. */
+export function getStatementKind(sql: string): string {
+	return parseSingleReadOnly(sql).firstKeyword;
+}
+
+/** Wraps a validated relational query in DuckDB SUMMARIZE. */
+export function prepareSummarizeSql(sql: string): string {
+	const { cleaned, firstKeyword } = parseSingleReadOnly(sql);
+	if (!SUMMARIZABLE_KEYWORDS.has(firstKeyword)) {
+		throw new Error("SUMMARIZE requires a SELECT, WITH, VALUES, TABLE, or PIVOT query.");
+	}
+	return `SUMMARIZE (${cleaned})`;
 }
