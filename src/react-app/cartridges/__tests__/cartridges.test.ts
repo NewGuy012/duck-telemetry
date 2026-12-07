@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { CARTRIDGES, getCartridgeById } from "../index";
 import {
 	analyzeCartridgeAlerts,
+	analyzeCartridgeSession,
 	collectFlagEpisodes,
 	findExtremeWindow,
 	findFlagClusters,
@@ -403,5 +404,167 @@ describe("Categorized Alert Reports & Episode Extraction", () => {
 		expect(sparseReport.totalFlaggedPoints).toBe(3);
 		expect(sparseReport.alerts.length).toBe(1);
 		expect(sparseReport.alerts[0].explanation).toContain("3 rows");
+	});
+});
+
+describe("Expanded Query Parameters, Slice-Aware Session Analysis & KPIs", () => {
+	test("new query parameters interpolate cleanly into domain SQL", () => {
+		const ms = getCartridgeById("motorsport");
+		const msSql = ms.buildQuery({ latGThreshold: 2.1, speedLossCutoff: 4.5 });
+		expect(msSql).toContain("ABS(lat_g) >= 2.1");
+		expect(msSql).toContain("speed_delta_kph <= -4.5");
+
+		const aero = getCartridgeById("aerospace");
+		const aeroSql = aero.buildQuery({ turbulenceStdLimit: 0.14, aoaLimit: 6.25 });
+		expect(aeroSql).toContain("g_volatility > 0.14");
+		expect(aeroSql).toContain("aoa_deg > 6.25");
+
+		const ev = getCartridgeById("ev");
+		const evSql = ev.buildQuery({ packCapacityKwh: 90, powerLimitKw: 75 });
+		expect(evSql).toContain("/ 90.0");
+		expect(evSql).toContain("ABS(power_kw) >= 75");
+	});
+
+	test("analyzeCartridgeSession produces slice-aware KPIs and cross-channel insights", () => {
+		const ms = getCartridgeById("motorsport");
+		const msDist = Array.from({ length: 50 }, (_, i) => i * 20);
+		const msDelta = msDist.map((_, i) => (i < 25 ? 0.01 * i : 0.25 - 0.03 * (i - 25)));
+		const msThrottle = msDist.map((_, i) => (i >= 5 && i <= 40 ? 10 : 85));
+		const msBrake = msDist.map((_, i) => (i >= 5 && i <= 40 ? 5 : 0));
+		const msRes = {
+			columns: [
+				"distance_m",
+				"speed_kph",
+				"throttle",
+				"brake",
+				"delta_t",
+				"speed_delta_kph",
+				"lat_g",
+				"long_g",
+				"gear",
+				"rpm",
+				"is_braking_zone",
+			],
+			columnData: {
+				distance_m: msDist,
+				speed_kph: msDist.map(() => 210),
+				throttle: msThrottle,
+				brake: msBrake,
+				delta_t: msDelta,
+				speed_delta_kph: msDist.map((_, i) => (i === 30 ? -4.2 : 1.5)),
+				lat_g: msDist.map((_, i) => (i === 20 ? 2.1 : 0.4)),
+				long_g: msDist.map(() => -0.2),
+				gear: msDist.map(() => 5),
+				rpm: msDist.map(() => 11200),
+				is_braking_zone: msDist.map(() => 0),
+			},
+			rowCount: msDist.length,
+			executionTimeMs: 1,
+			sql: "",
+		};
+		const msSession = analyzeCartridgeSession(
+			ms,
+			msRes,
+			getDefaultParams(ms.controls),
+			{ startVal: 100, endVal: 950 },
+		);
+		expect(msSession.kpis.length).toBe(4);
+		expect(msSession.kpis.some((k) => k.id === "ms-kpi-coast")).toBe(true);
+		expect(msSession.insights.some((i) => i.id === "ms-coast-gap")).toBe(true);
+		expect(msSession.insights.some((i) => i.id === "ms-delta-swing")).toBe(true);
+
+		const aero = getCartridgeById("aerospace");
+		const aeroAlerts = analyzeCartridgeAlerts(
+			aero,
+			{
+				columns: ["time_s", "g_force", "egt_c", "aoa_deg", "flight_phase", "is_anomaly"],
+				columnData: {
+					time_s: [200, 205],
+					g_force: [1.1, 1.15],
+					egt_c: [760, 765],
+					aoa_deg: [7.2, 7.4],
+					flight_phase: ["Climb", "Climb"],
+					is_anomaly: [1, 1],
+				},
+				rowCount: 2,
+				executionTimeMs: 1,
+				sql: "",
+			},
+			{ gForceLimit: 1.55, egtLimit: 810, aoaLimit: 6.75 },
+		);
+		expect(aeroAlerts.categories.map((c) => c.id)).toEqual(["aoa-high-alpha"]);
+
+		const aeroSession = analyzeCartridgeSession(
+			aero,
+			{
+				columns: [
+					"time_s",
+					"altitude_ft",
+					"mach",
+					"g_force",
+					"egt_c",
+					"aoa_deg",
+					"n1_pct",
+					"fuel_flow_pph",
+					"flight_phase",
+					"is_anomaly",
+				],
+				columnData: {
+					time_s: [0, 360, 720],
+					altitude_ft: [1000, 18000, 35000],
+					mach: [0.3, 0.65, 0.82],
+					g_force: [1.0, 1.2, 1.05],
+					egt_c: [720, 790, 750],
+					aoa_deg: [2.0, 7.1, 3.0],
+					n1_pct: [92, 89, 77],
+					fuel_flow_pph: [7200, 7200, 3600],
+					flight_phase: ["Takeoff", "Climb", "Cruise"],
+					is_anomaly: [0, 1, 0],
+				},
+				rowCount: 3,
+				executionTimeMs: 1,
+				sql: "",
+			},
+			getDefaultParams(aero.controls),
+		);
+		expect(aeroSession.kpis.length).toBe(4);
+		expect(aeroSession.insights.some((i) => i.id === "aero-aoa-peak")).toBe(true);
+
+		const ev = getCartridgeById("ev");
+		const evSession = analyzeCartridgeSession(
+			ev,
+			{
+				columns: [
+					"bucket_s",
+					"cell_temp_c",
+					"power_kw",
+					"voltage_v",
+					"net_energy_kwh",
+					"soc_pct",
+					"regen_kwh",
+					"efficiency_wh_km",
+					"is_thermal_alert",
+				],
+				columnData: {
+					bucket_s: [0, 60, 120, 180],
+					cell_temp_c: [32, 34, 37, 38],
+					power_kw: [40, 70, -50, 20],
+					voltage_v: [400, 392, 408, 401],
+					net_energy_kwh: [0.5, 1.7, 0.9, 1.2],
+					soc_pct: [91.5, 90.0, 91.0, 90.5],
+					regen_kwh: [0, 0, 0.8, 0.8],
+					efficiency_wh_km: [220, 480, -310, 190],
+					is_thermal_alert: [0, 0, 0, 0],
+				},
+				rowCount: 4,
+				executionTimeMs: 1,
+				sql: "",
+			},
+			{ bucketSeconds: 60, tempAlertC: 42, packCapacityKwh: 80, powerLimitKw: 65 },
+		);
+		expect(evSession.kpis.length).toBe(4);
+		expect(evSession.kpis.some((k) => k.label.includes("80 kWh"))).toBe(true);
+		expect(evSession.insights.some((i) => i.id === "ev-thermal-ramp")).toBe(true);
+		expect(evSession.insights.some((i) => i.id === "ev-worst-efficiency")).toBe(true);
 	});
 });
