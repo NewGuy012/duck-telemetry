@@ -1,4 +1,21 @@
+import type { ColormapPreset } from "../utils/colorScales";
+
 export type DomainId = "motorsport" | "aerospace" | "ev";
+
+export type ThemeMode = "dark" | "light";
+export type FontSizePreset = "sm" | "md" | "lg";
+
+export interface WorkbenchSettings {
+	theme: ThemeMode;
+	fontSize: FontSizePreset;
+	colormap: ColormapPreset;
+}
+
+export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
+	theme: "dark",
+	fontSize: "md",
+	colormap: "telemetry",
+};
 
 export type TelemetryColumn = Float64Array | number[] | string[];
 
@@ -47,6 +64,20 @@ export interface SpatialConfig {
 	flagColor?: string;
 }
 
+export type InsightSeverity = "critical" | "warning" | "info";
+
+export interface EngineeringInsight {
+	id: string;
+	title: string;
+	severity: InsightSeverity;
+	metricBadge: string;
+	startX: number;
+	endX: number;
+	peakIndex: number;
+	issue: string;
+	solutions: string;
+}
+
 export interface DomainConfig {
 	id: DomainId;
 	name: string;
@@ -62,6 +93,10 @@ export interface DomainConfig {
 	traces: TraceDef[];
 	initSql: string;
 	buildQuery: (params: Record<string, number>) => string;
+	analyzeResults?: (
+		result: QueryResult,
+		params: Record<string, number>,
+	) => EngineeringInsight[];
 }
 
 export interface QueryResult {

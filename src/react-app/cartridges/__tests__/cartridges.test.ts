@@ -3,7 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CARTRIDGES, getCartridgeById } from "../index";
+import { findExtremeWindow, findFlagClusters } from "../analysisHelpers";
 import {
+	buildLegendGradient,
+	COLORMAP_OPTIONS,
 	computeScaleBounds,
 	interpolateScale,
 	normalizeValue,
@@ -134,6 +137,76 @@ describe("Color Scales", () => {
 		});
 		expect(normalizeValue(0, -0.8, 0.8)).toBeCloseTo(0.5, 6);
 		expect(interpolateScale(0.5, "diverging")).toBe("rgb(148,163,184)");
+
+		for (const opt of COLORMAP_OPTIONS) {
+			expect(interpolateScale(0.25, "sequential", opt.id)).toMatch(
+				/^rgb\(\d+,\d+,\d+\)$/,
+			);
+			expect(interpolateScale(0.5, "diverging", opt.id)).toBe(
+				"rgb(148,163,184)",
+			);
+			expect(buildLegendGradient("sequential", opt.id)).toContain(
+				"linear-gradient",
+			);
+		}
+	});
+});
+
+describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
+	test("groups flagged clusters and identifies extreme windows", () => {
+		const x = [0, 10, 20, 30, 100, 110, 200];
+		const flags = [0, 1, 1, 0, 1, 1, 0];
+		const vals = [10, 70, 82, 20, 90, 95, 15];
+
+		const clusters = findFlagClusters(x, flags, vals, x.length, 15, 5, "max");
+		expect(clusters.length).toBe(2);
+		expect(clusters[0].peakValue).toBe(95);
+		expect(clusters[0].startX).toBe(95);
+		expect(clusters[0].endX).toBe(115);
+
+		const minWin = findExtremeWindow(x, vals, x.length, "min", 15);
+		expect(minWin?.peakIndex).toBe(0);
+		expect(minWin?.startX).toBe(0);
+		expect(minWin?.endX).toBe(15);
+	});
+
+	test("every cartridge generates actionable insights with valid slice ranges", () => {
+		for (const cartridge of CARTRIDGES) {
+			expect(typeof cartridge.analyzeResults).toBe("function");
+			const xCol = cartridge.xColumn;
+			const cols: Record<string, number[]> = {
+				[xCol]: [0, 500, 1000, 1800, 2900],
+			};
+			for (const trace of cartridge.traces) {
+				cols[trace.column] = [10, 85, -20, 95, 50];
+				if (trace.flagColumn) {
+					cols[trace.flagColumn] = [0, 0, 0, 1, 0];
+				}
+			}
+			if (cartridge.spatial.flagColumn) {
+				cols[cartridge.spatial.flagColumn] = [0, 0, 0, 1, 0];
+			}
+
+			const insights =
+				cartridge.analyzeResults?.(
+					{
+						columns: Object.keys(cols),
+						columnData: cols,
+						rowCount: 5,
+						executionTimeMs: 1,
+						sql: "",
+					},
+					getDefaultParams(cartridge.controls),
+				) ?? [];
+
+			expect(insights.length).toBeGreaterThanOrEqual(2);
+			for (const item of insights) {
+				expect(item.title.length).toBeGreaterThan(0);
+				expect(item.issue.length).toBeGreaterThan(10);
+				expect(item.solutions.length).toBeGreaterThan(10);
+				expect(item.startX).toBeLessThan(item.endX);
+			}
+		}
 	});
 });
 

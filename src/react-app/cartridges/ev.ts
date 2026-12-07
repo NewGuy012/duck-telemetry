@@ -1,4 +1,5 @@
-import type { DomainConfig } from "../types/telemetry";
+import type { DomainConfig, EngineeringInsight } from "../types/telemetry";
+import { findExtremeWindow, findFlagClusters } from "./analysisHelpers";
 
 export const evCartridge: DomainConfig = {
 	id: "ev",
@@ -268,5 +269,114 @@ SELECT
 	CASE WHEN cell_temp_c >= ${tempAlertC} THEN 1 ELSE 0 END AS is_thermal_alert
 FROM bucketed
 ORDER BY bucket_s;`;
+	},
+	analyzeResults: (result, params) => {
+		const insights: EngineeringInsight[] = [];
+		const xArr = result.columnData.bucket_s;
+		if (!xArr || result.rowCount === 0) return insights;
+
+		const tempAlertC = Math.round(params.tempAlertC ?? 42);
+		const thermalClusters = findFlagClusters(
+			xArr,
+			result.columnData.is_thermal_alert,
+			result.columnData.cell_temp_c,
+			result.rowCount,
+			150,
+			140,
+			"max",
+		);
+
+		if (thermalClusters.length > 0) {
+			thermalClusters.slice(0, 2).forEach((cluster, idx) => {
+				insights.push({
+					id: `ev-thermal-${idx}`,
+					title:
+						idx === 0
+							? "Primary Cell Thermal Hotspot"
+							: "Secondary Thermal Excursion",
+					severity: idx === 0 ? "critical" : "warning",
+					metricBadge: `${cluster.peakValue.toFixed(1)} °C (alert ${tempAlertC} °C)`,
+					startX: cluster.startX,
+					endX: cluster.endX,
+					peakIndex: cluster.peakIndex,
+					issue: `Sustained climb current drives peak cell temperature ${(cluster.peakValue - tempAlertC).toFixed(1)} °C above the ${tempAlertC} °C alert threshold, accelerating lithium-ion aging.`,
+					solutions:
+						"Pre-cool battery loop before steep grades, ramp coolant pump & radiator fan to 100%, and apply gradual discharge power derating above 40 °C.",
+				});
+			});
+		} else {
+			const maxTemp = findExtremeWindow(
+				xArr,
+				result.columnData.cell_temp_c,
+				result.rowCount,
+				"max",
+				160,
+			);
+			if (maxTemp) {
+				insights.push({
+					id: "ev-temp-peak",
+					title: "Peak Pack Temperature Zone",
+					severity: "info",
+					metricBadge: `${maxTemp.peakValue.toFixed(1)} °C peak`,
+					startX: maxTemp.startX,
+					endX: maxTemp.endX,
+					peakIndex: maxTemp.peakIndex,
+					issue: `Peak cell temperature remains below the ${tempAlertC} °C limit, peaking after sustained uphill current draw.`,
+					solutions:
+						"Lower Temp Alert threshold to isolate warming clusters earlier or increase chiller duty cycle ahead of climb segments.",
+				});
+			}
+		}
+
+		const peakDischarge = findExtremeWindow(
+			xArr,
+			result.columnData.power_kw,
+			result.rowCount,
+			"max",
+			150,
+		);
+		if (peakDischarge) {
+			const voltVal = result.columnData.voltage_v?.[peakDischarge.peakIndex];
+			const voltText =
+				voltVal !== undefined ? ` · ${Number(voltVal).toFixed(0)} V` : "";
+			insights.push({
+				id: "ev-peak-discharge",
+				title: "Peak Climb Discharge & Voltage Sag",
+				severity: "warning",
+				metricBadge: `+${peakDischarge.peakValue.toFixed(1)} kW${voltText}`,
+				startX: peakDischarge.startX,
+				endX: peakDischarge.endX,
+				peakIndex: peakDischarge.peakIndex,
+				issue:
+					"Combined speed and steep elevation climb pull peak pack current, causing terminal voltage sag and elevated I²R Joule heating.",
+				solutions:
+					"Limit peak continuous C-rate on sustained climbs, smooth torque pedal map, and ensure pack pre-conditioning near 25–30 °C.",
+			});
+		}
+
+		const peakRegen = findExtremeWindow(
+			xArr,
+			result.columnData.power_kw,
+			result.rowCount,
+			"min",
+			150,
+		);
+		if (peakRegen && peakRegen.peakValue < 0) {
+			insights.push({
+				id: "ev-peak-regen",
+				title: "Peak Mountain Regen Braking Surge",
+				severity: "info",
+				metricBadge: `${peakRegen.peakValue.toFixed(1)} kW regen`,
+				startX: peakRegen.startX,
+				endX: peakRegen.endX,
+				peakIndex: peakRegen.peakIndex,
+				issue:
+					"Steep descent pushes high charging current into cells; at high SoC or elevated temperature, lithium plating risk requires regen tapering.",
+				solutions:
+					"Dynamically taper max regen kW with cell temperature and SoC above 85%, blending hydraulic friction brakes seamlessly.",
+			});
+		}
+
+		return insights;
 	},
 };

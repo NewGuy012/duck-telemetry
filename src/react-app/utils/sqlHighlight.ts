@@ -144,13 +144,13 @@ export function tokenizeSql(sql: string): SqlToken[] {
 export function getTokenClassName(type: SqlTokenType): string {
 	switch (type) {
 		case "keyword":
-			return "text-cyan-300 font-medium";
+			return "text-cyan-700 dark:text-cyan-300 font-medium";
 		case "function":
-			return "text-indigo-300";
+			return "text-indigo-700 dark:text-indigo-300";
 		case "number":
-			return "text-amber-300";
+			return "text-amber-700 dark:text-amber-300";
 		case "string":
-			return "text-emerald-300";
+			return "text-emerald-700 dark:text-emerald-300";
 		case "comment":
 			return "text-slate-500 italic";
 		case "operator":

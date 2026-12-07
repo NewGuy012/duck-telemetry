@@ -6,29 +6,51 @@
 		color-scheme: dark;
 	}
 
+	:root.light {
+		color-scheme: light;
+		--color-slate-950: #f1f5f9;
+		--color-slate-900: #ffffff;
+		--color-slate-800: #cbd5e1;
+		--color-slate-700: #94a3b8;
+		--color-slate-600: #64748b;
+		--color-slate-500: #64748b;
+		--color-slate-400: #475569;
+		--color-slate-300: #334155;
+		--color-slate-200: #1e293b;
+		--color-slate-100: #0f172a;
+		--color-slate-50: #020617;
+	}
+
 	html,
 	body,
 	#root {
 		min-height: 100%;
 		margin: 0;
-		background-color: #020617;
-		color: #f1f5f9;
+		background-color: var(--color-slate-950);
+		color: var(--color-slate-100);
 	}
 
-	select,
-	option,
-	textarea,
-	input {
+	:root.dark select,
+	:root.dark option,
+	:root.dark textarea,
+	:root.dark input {
 		color-scheme: dark;
 	}
 
+	:root.light select,
+	:root.light option,
+	:root.light textarea,
+	:root.light input {
+		color-scheme: light;
+	}
+
 	select option {
-		background-color: #0f172a;
-		color: #f1f5f9;
+		background-color: var(--color-slate-900);
+		color: var(--color-slate-100);
 	}
 }
 
-/* Minimalistic dark scrollbars */
+/* Minimalistic scrollbars */
 ::-webkit-scrollbar {
 	width: 6px;
 	height: 6px;
@@ -39,12 +61,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-	background: rgba(148, 163, 184, 0.2);
+	background: rgba(148, 163, 184, 0.28);
 	border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-	background: rgba(148, 163, 184, 0.35);
+	background: rgba(148, 163, 184, 0.45);
 }
 
 /* Slim range input styling */
@@ -53,7 +75,7 @@ input[type="range"].telemetry-slider {
 	appearance: none;
 	height: 4px;
 	border-radius: 9999px;
-	background: rgba(51, 65, 85, 0.75);
+	background: rgba(100, 116, 139, 0.45);
 	outline: none;
 	cursor: pointer;
 }
@@ -65,8 +87,8 @@ input[type="range"].telemetry-slider::-webkit-slider-thumb {
 	height: 12px;
 	border-radius: 9999px;
 	background: var(--slider-accent, #22d3ee);
-	border: 2px solid #020617;
-	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+	border: 2px solid var(--color-slate-950);
+	box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.35);
 	transition: transform 0.12s ease;
 }
 
@@ -83,18 +105,18 @@ input[type="range"].telemetry-slider::-moz-range-thumb {
 	height: 12px;
 	border-radius: 9999px;
 	background: var(--slider-accent, #22d3ee);
-	border: 2px solid #020617;
-	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+	border: 2px solid var(--color-slate-950);
+	box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.35);
 }
 
 @keyframes telemetry-flash {
 	0% {
 		background-color: rgba(16, 185, 129, 0.22);
-		color: rgb(110, 231, 183);
+		color: rgb(16, 185, 129);
 	}
 	100% {
 		background-color: transparent;
-		color: rgb(203, 213, 225);
+		color: var(--color-slate-300);
 	}
 }
 

@@ -1,4 +1,5 @@
-import type { DomainConfig } from "../types/telemetry";
+import type { DomainConfig, EngineeringInsight } from "../types/telemetry";
+import { findExtremeWindow, findFlagClusters } from "./analysisHelpers";
 
 export const aerospaceCartridge: DomainConfig = {
 	id: "aerospace",
@@ -283,5 +284,127 @@ SELECT
 	END AS is_anomaly
 FROM windowed
 ORDER BY time_s;`;
+	},
+	analyzeResults: (result, params) => {
+		const insights: EngineeringInsight[] = [];
+		const xArr = result.columnData.time_s;
+		if (!xArr || result.rowCount === 0) return insights;
+
+		const gLimit = Number((params.gForceLimit ?? 1.55).toFixed(2));
+		const egtLimit = Math.round(params.egtLimit ?? 810);
+
+		const cruiseAnomaly = findFlagClusters(
+			xArr,
+			result.columnData.is_anomaly,
+			result.columnData.g_force,
+			result.rowCount,
+			80,
+			60,
+			"max",
+		).find((c) => c.startX >= 400 && c.endX <= 2600);
+
+		const turbPeak =
+			cruiseAnomaly ??
+			findExtremeWindow(
+				xArr,
+				result.columnData.g_force,
+				result.rowCount,
+				"max",
+				120,
+				{ minX: 400, maxX: 2500 },
+			);
+
+		if (turbPeak) {
+			insights.push({
+				id: "aero-turbulence",
+				title: "Cruise Clear-Air Turbulence",
+				severity: turbPeak.peakValue > gLimit ? "critical" : "warning",
+				metricBadge: `${turbPeak.peakValue.toFixed(2)} G peak`,
+				startX: turbPeak.startX,
+				endX: turbPeak.endX,
+				peakIndex: turbPeak.peakIndex,
+				issue: `Rapid vertical load oscillation exceeds the ±${gLimit.toFixed(2)} G envelope in cruise, elevating airframe fatigue and stall-margin variance.`,
+				solutions:
+					"Slow to turbulence penetration speed (Va / M0.76), request a ±2,000 ft flight level change out of shear layer, and stabilize thrust manually.",
+			});
+		}
+
+		const egtPeak = findExtremeWindow(
+			xArr,
+			result.columnData.egt_c,
+			result.rowCount,
+			"max",
+			90,
+		);
+		if (egtPeak) {
+			insights.push({
+				id: "aero-egt-peak",
+				title: "Exhaust Gas Over-Temp Excursion",
+				severity: egtPeak.peakValue > egtLimit ? "critical" : "info",
+				metricBadge: `${egtPeak.peakValue.toFixed(0)} °C (limit ${egtLimit} °C)`,
+				startX: egtPeak.startX,
+				endX: egtPeak.endX,
+				peakIndex: egtPeak.peakIndex,
+				issue:
+					egtPeak.peakValue > egtLimit
+						? `EGT rises ${(egtPeak.peakValue - egtLimit).toFixed(0)} °C above the ${egtLimit} °C threshold, accelerating high-pressure turbine blade thermal creep.`
+						: `Peak EGT remains within the ${egtLimit} °C limit, though localized thermal loading peaks under sustained high thrust.`,
+				solutions:
+					"Reduce thrust setting from MCT to climb/cruise derate, shed non-essential bleed-air loads, and schedule hot-section borescope inspection.",
+			});
+		}
+
+		const takeoffEgt = findExtremeWindow(
+			xArr,
+			result.columnData.egt_c,
+			result.rowCount,
+			"max",
+			75,
+			{ minX: 0, maxX: 300 },
+		);
+		if (takeoffEgt) {
+			const n1Val = result.columnData.n1_pct?.[takeoffEgt.peakIndex];
+			const n1Text =
+				n1Val !== undefined ? ` · ${Number(n1Val).toFixed(0)}% N1` : "";
+			insights.push({
+				id: "aero-takeoff-thermal",
+				title: "Takeoff Thrust Thermal Peak",
+				severity: takeoffEgt.peakValue > egtLimit ? "warning" : "info",
+				metricBadge: `${takeoffEgt.peakValue.toFixed(0)} °C${n1Text}`,
+				startX: takeoffEgt.startX,
+				endX: takeoffEgt.endX,
+				peakIndex: takeoffEgt.peakIndex,
+				issue:
+					"High takeoff N1 power in dense low-altitude air drives elevated EGT and peak fuel-burn rate during initial climb.",
+				solutions:
+					"Use assumed-temperature flex takeoff derate when runway margin permits and engage climb thrust promptly at acceleration altitude.",
+			});
+		}
+
+		const landingG = findExtremeWindow(
+			xArr,
+			result.columnData.g_force,
+			result.rowCount,
+			"max",
+			60,
+			{ minX: 2650, maxX: 3000 },
+		);
+		if (landingG) {
+			insights.push({
+				id: "aero-touchdown",
+				title: "Landing Flare & Touchdown Spike",
+				severity: landingG.peakValue > gLimit ? "warning" : "info",
+				metricBadge: `${landingG.peakValue.toFixed(2)} G touchdown`,
+				startX: landingG.startX,
+				endX: landingG.endX,
+				peakIndex: landingG.peakIndex,
+				issue:
+					"Firm touchdown sink rate followed by reverse-thrust spool-up concentrates shock loads on main landing gear and raises EGT.",
+				solutions:
+					"Initiate flare slightly earlier around 30 ft RA, hold nose attitude smoothly through touchdown, and modulate reverse thrust cleanly.",
+			});
+		}
+
+		return insights;
 	},
 };

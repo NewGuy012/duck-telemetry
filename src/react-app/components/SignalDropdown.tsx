@@ -81,7 +81,7 @@ export function SignalDropdown({
 				<div
 					role="menu"
 					aria-label="Select telemetry signals"
-					className="absolute right-0 mt-1.5 w-72 sm:w-80 rounded-xl border border-slate-700/90 bg-slate-950/95 backdrop-blur-md shadow-2xl z-40 overflow-hidden"
+					className="absolute right-0 mt-1.5 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700/90 bg-slate-950/95 backdrop-blur-md shadow-2xl z-40 overflow-hidden"
 				>
 					<div className="border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2 bg-slate-900/70">
 						<span className="text-[11px] font-semibold text-slate-200">
@@ -129,7 +129,7 @@ export function SignalDropdown({
 										<span
 											className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
 												checked
-													? "border-cyan-400/70 bg-cyan-500/20 text-cyan-300"
+													? "border-cyan-500/70 bg-cyan-500/20 text-cyan-700 dark:text-cyan-300"
 													: "border-slate-700 bg-slate-950 text-transparent"
 											}`}
 										>
@@ -149,7 +149,7 @@ export function SignalDropdown({
 
 									<span className="flex items-center gap-1 shrink-0">
 										{!inQuery && (
-											<span className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.25 text-[9px] font-mono text-amber-300">
+											<span className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.25 text-[9px] font-mono text-amber-700 dark:text-amber-300">
 												missing
 											</span>
 										)}

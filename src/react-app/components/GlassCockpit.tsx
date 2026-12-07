@@ -135,39 +135,65 @@ export function GlassCockpit({
 
 	return (
 		<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden">
-			{/* Section Header */}
-			<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/60 px-4 py-2.5 flex flex-col gap-1.5 select-none">
-				<div className="flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2.5 min-w-0">
-						<div
-							className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
-							style={{
-								borderColor: `${accentColor}35`,
-								backgroundColor: `${accentColor}12`,
-								color: accentColor,
-							}}
-						>
-							<Terminal className="h-3.5 w-3.5" />
-						</div>
-						<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-							<span
-								className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-								style={{ color: accentColor }}
-							>
-								SQL View
-							</span>
-							<h2
-								id="sql-section-title"
-								className="text-xs sm:text-sm font-semibold text-slate-100 truncate"
-							>
-								DuckDB SQL Query & Execution Plan
-							</h2>
-							{isCustomSql && (
-								<span className="inline-flex items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-mono text-amber-300">
-									Custom SQL
-								</span>
-							)}
-						</div>
+			{/* Condensed Section Header */}
+			<div
+				className={`shrink-0 bg-slate-900/60 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none ${
+					isOpen ? "border-b border-slate-800/80" : ""
+				}`}
+			>
+				<div className="flex items-center gap-2 min-w-0 flex-1 basis-40 overflow-hidden">
+					<Terminal
+						className="h-3.5 w-3.5 shrink-0"
+						style={{ color: accentColor }}
+					/>
+					<span
+						className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
+						style={{ color: accentColor }}
+					>
+						SQL View
+					</span>
+					<h2
+						id="sql-section-title"
+						className="text-xs font-semibold text-slate-100 truncate"
+					>
+						DuckDB SQL & EXPLAIN
+					</h2>
+					{isCustomSql && (
+						<span className="shrink-0 inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.25 text-[9px] font-mono text-amber-700 dark:text-amber-300 leading-none">
+							Custom
+						</span>
+					)}
+				</div>
+
+				<div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums shrink-0">
+					<span
+						className="hidden xl:inline-flex items-center rounded border px-1.5 py-0.5 truncate"
+						style={{
+							borderColor: `${accentColor}40`,
+							backgroundColor: `${accentColor}14`,
+							color: accentColor,
+						}}
+					>
+						{featureBadge}
+					</span>
+					<div
+						ref={timingBadgeRef}
+						className="flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-slate-300"
+					>
+						<span className="text-slate-500">Exec</span>
+						<span className="text-slate-100">
+							{isQuerying
+								? "..."
+								: executionTimeMs !== null
+									? `${executionTimeMs.toFixed(1)} ms`
+									: "—"}
+						</span>
+					</div>
+					<div className="hidden sm:flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-slate-400">
+						<span className="text-slate-500">Rows</span>
+						<span className="text-slate-100">
+							{rowCount !== null ? rowCount.toLocaleString() : "—"}
+						</span>
 					</div>
 
 					<button
@@ -175,54 +201,15 @@ export function GlassCockpit({
 						onClick={onToggleOpen}
 						aria-expanded={isOpen}
 						aria-label={isOpen ? "Collapse SQL view" : "Expand SQL view"}
-						className="shrink-0 inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950/80 px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+						className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
 					>
 						<span>{isOpen ? "Hide" : "Show"}</span>
 						<ChevronDown
-							className={`h-3.5 w-3.5 transition-transform duration-150 ${
+							className={`h-3 w-3 transition-transform duration-150 ${
 								isOpen ? "rotate-180" : ""
 							}`}
 						/>
 					</button>
-				</div>
-
-				<div className="flex flex-wrap items-center justify-between gap-2 pl-9.5 min-w-0">
-					<p className="text-[11px] text-slate-400 truncate">
-						Live query executed in-browser — inspect, edit, or view physical
-						EXPLAIN plan
-					</p>
-
-					<div className="flex items-center gap-2 text-[10px] font-mono tabular-nums shrink-0">
-						<span
-							className="hidden sm:inline-flex items-center rounded border px-1.5 py-0.5 truncate"
-							style={{
-								borderColor: `${accentColor}40`,
-								backgroundColor: `${accentColor}14`,
-								color: accentColor,
-							}}
-						>
-							{featureBadge}
-						</span>
-						<div
-							ref={timingBadgeRef}
-							className="flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-slate-300"
-						>
-							<span className="text-slate-500">Exec</span>
-							<span className="text-slate-100">
-								{isQuerying
-									? "..."
-									: executionTimeMs !== null
-										? `${executionTimeMs.toFixed(1)} ms`
-										: "—"}
-							</span>
-						</div>
-						<div className="flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-slate-400">
-							<span className="text-slate-500">Rows</span>
-							<span className="text-slate-100">
-								{rowCount !== null ? rowCount.toLocaleString() : "—"}
-							</span>
-						</div>
-					</div>
 				</div>
 			</div>
 
@@ -230,7 +217,7 @@ export function GlassCockpit({
 			{isOpen && (
 				<div className="flex-1 min-h-0 flex flex-col bg-slate-950/40">
 					{/* Tab & Action Bar */}
-					<div className="h-10 shrink-0 border-b border-slate-800/80 px-3.5 flex flex-wrap items-center justify-between gap-2">
+					<div className="h-8.5 shrink-0 border-b border-slate-800/80 px-3.5 flex flex-wrap items-center justify-between gap-2">
 						<div className="flex items-center gap-1" role="tablist">
 							<button
 								type="button"
@@ -270,7 +257,7 @@ export function GlassCockpit({
 										<button
 											type="button"
 											onClick={handleRunDraft}
-											className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/25 transition-colors cursor-pointer"
+											className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-700 dark:text-cyan-200 hover:bg-cyan-500/25 transition-colors cursor-pointer"
 										>
 											<Play className="h-3 w-3" />
 											Run Query
@@ -340,7 +327,7 @@ export function GlassCockpit({
 
 					{/* Inline Error Banner */}
 					{(queryError || (activeTab === "explain" && explainError)) && (
-						<div className="shrink-0 border-b border-rose-500/30 bg-rose-950/40 px-4 py-1.5 text-[11px] font-mono text-rose-200 truncate">
+						<div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-1.5 text-[11px] font-mono text-rose-700 dark:text-rose-200 truncate">
 							{activeTab === "explain" && explainError
 								? explainError
 								: queryError}
@@ -348,7 +335,7 @@ export function GlassCockpit({
 					)}
 
 					{/* Tab Content */}
-					<div className="flex-1 min-h-0 overflow-auto p-3.5">
+					<div className="flex-1 min-h-0 overflow-auto p-2.5">
 						{activeTab === "sql" ? (
 							isEditing ? (
 								<textarea
@@ -357,7 +344,7 @@ export function GlassCockpit({
 									onKeyDown={handleTextareaKeyDown}
 									spellCheck={false}
 									aria-label="Custom DuckDB SQL editor"
-									className="h-full min-h-[160px] w-full resize-none rounded-lg border border-slate-800 bg-slate-950/90 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500/60 focus:outline-none"
+									className="h-full min-h-[100px] w-full resize-none rounded-lg border border-slate-800 bg-slate-950/90 p-2.5 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500/60 focus:outline-none"
 								/>
 							) : (
 								<pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">

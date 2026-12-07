@@ -1,4 +1,5 @@
-import type { DomainConfig } from "../types/telemetry";
+import type { DomainConfig, EngineeringInsight } from "../types/telemetry";
+import { findExtremeWindow, findFlagClusters } from "./analysisHelpers";
 
 export const motorsportCartridge: DomainConfig = {
 	id: "motorsport",
@@ -343,5 +344,138 @@ SELECT
 	END AS is_braking_zone
 FROM geared
 ORDER BY distance_m;`;
+	},
+	analyzeResults: (result, params) => {
+		const insights: EngineeringInsight[] = [];
+		const xArr = result.columnData.distance_m;
+		if (!xArr || result.rowCount === 0) return insights;
+
+		const threshold = Math.round(params.brakeThreshold ?? 65);
+		const brakeClusters = findFlagClusters(
+			xArr,
+			result.columnData.is_braking_zone,
+			result.columnData.brake,
+			result.rowCount,
+			140,
+			120,
+			"max",
+		);
+
+		const primaryBrake = brakeClusters[0];
+		if (primaryBrake) {
+			const minLongG = result.columnData.long_g?.[primaryBrake.peakIndex];
+			const gText =
+				minLongG !== undefined && Number.isFinite(Number(minLongG))
+					? ` · ${Number(minLongG).toFixed(1)} G`
+					: "";
+			insights.push({
+				id: "ms-braking-primary",
+				title: "Peak Heavy Braking Zone",
+				severity: "critical",
+				metricBadge: `${primaryBrake.peakValue.toFixed(0)}% brake${gText}`,
+				startX: primaryBrake.startX,
+				endX: primaryBrake.endX,
+				peakIndex: primaryBrake.peakIndex,
+				issue: `Brake pressure exceeds the ${threshold}% threshold across ${primaryBrake.pointCount} samples, creating front-axle lockup risk and rapid rotor heat soak.`,
+				solutions:
+					"Shift brake bias 1–2% rearward, bleed peak hydraulic pressure earlier into trail braking, or open front brake duct cooling.",
+			});
+		} else {
+			const maxBrake = findExtremeWindow(
+				xArr,
+				result.columnData.brake,
+				result.rowCount,
+				"max",
+				140,
+			);
+			if (maxBrake) {
+				insights.push({
+					id: "ms-braking-peak",
+					title: "Highest Braking Demand",
+					severity: "info",
+					metricBadge: `${maxBrake.peakValue.toFixed(1)}% brake`,
+					startX: maxBrake.startX,
+					endX: maxBrake.endX,
+					peakIndex: maxBrake.peakIndex,
+					issue: `No samples exceed the ${threshold}% brake threshold; peak deceleration still reaches ${maxBrake.peakValue.toFixed(1)}% in this braking zone.`,
+					solutions:
+						"Lower Brake Threshold below peak pressure to highlight marginal lockup zones or try braking 5–10 m later into the corner.",
+				});
+			}
+		}
+
+		const speedLoss = findExtremeWindow(
+			xArr,
+			result.columnData.speed_delta_kph,
+			result.rowCount,
+			"min",
+			180,
+		);
+		if (speedLoss && speedLoss.peakValue < 0) {
+			insights.push({
+				id: "ms-speed-loss",
+				title: "Largest Lap B Speed Deficit",
+				severity: "warning",
+				metricBadge: `${speedLoss.peakValue.toFixed(1)} km/h vs Lap A`,
+				startX: speedLoss.startX,
+				endX: speedLoss.endX,
+				peakIndex: speedLoss.peakIndex,
+				issue:
+					"Lap B trails reference Lap A speed through this sector, hurting exit velocity and compounding time loss along the next straight.",
+				solutions:
+					"Widen corner entry to carry higher apex speed, apply throttle 10–15 m earlier, and soften front anti-roll bar to cure mid-corner understeer.",
+			});
+		}
+
+		const peakLatG = findExtremeWindow(
+			xArr,
+			result.columnData.lat_g,
+			result.rowCount,
+			"maxAbs",
+			160,
+		);
+		if (peakLatG) {
+			insights.push({
+				id: "ms-lat-g",
+				title: "Peak Lateral Cornering Load",
+				severity: "warning",
+				metricBadge: `${Math.abs(peakLatG.peakValue).toFixed(2)} G lateral`,
+				startX: peakLatG.startX,
+				endX: peakLatG.endX,
+				peakIndex: peakLatG.peakIndex,
+				issue:
+					"Sustained high lateral acceleration saturates outer-shoulder tire grip and accelerates thermal degradation over long stints.",
+				solutions:
+					"Add 0.25° negative camber on the loaded axle, balance aero ride height, and avoid aggressive outer-curb strikes.",
+			});
+		}
+
+		const peakRpm = findExtremeWindow(
+			xArr,
+			result.columnData.rpm,
+			result.rowCount,
+			"max",
+			180,
+		);
+		if (peakRpm) {
+			const gear = result.columnData.gear?.[peakRpm.peakIndex];
+			const gearText =
+				gear !== undefined ? ` · Gear ${Math.round(Number(gear))}` : "";
+			insights.push({
+				id: "ms-rpm-peak",
+				title: "High-RPM Straight / Rev Ceiling",
+				severity: "info",
+				metricBadge: `${Math.round(peakRpm.peakValue).toLocaleString()} rpm${gearText}`,
+				startX: peakRpm.startX,
+				endX: peakRpm.endX,
+				peakIndex: peakRpm.peakIndex,
+				issue:
+					"Powertrain operates near peak engine speed at full throttle, risking rev-limiter clipping or energy harvesting losses.",
+				solutions:
+					"Lengthen top gear ratio slightly for tailwind/slipstream headroom and schedule ERS deployment earlier off the preceding corner.",
+			});
+		}
+
+		return insights;
 	},
 };

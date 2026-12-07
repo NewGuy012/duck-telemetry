@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDuckDB } from "./db/useDuckDB";
 import { ControlBar } from "./components/ControlBar";
+import { EngineersAnalysis } from "./components/EngineersAnalysis";
 import { GlassCockpit } from "./components/GlassCockpit";
 import {
 	SpatialCanvas,
@@ -15,12 +16,18 @@ import {
 	WorkbenchHeader,
 	type DomainTabItem,
 } from "./components/WorkbenchHeader";
+import { WorkbenchModal, type ModalTab } from "./components/WorkbenchModal";
 import { CARTRIDGES, getCartridgeById } from "./cartridges";
-import type {
-	ControlDef,
-	DomainId,
-	QueryResult,
-	TraceDef,
+import { COLORMAP_OPTIONS, type ColormapPreset } from "./utils/colorScales";
+import {
+	DEFAULT_WORKBENCH_SETTINGS,
+	type ControlDef,
+	type DomainId,
+	type FontSizePreset,
+	type QueryResult,
+	type ThemeMode,
+	type TraceDef,
+	type WorkbenchSettings,
 } from "./types/telemetry";
 
 const DOMAIN_TABS: DomainTabItem[] = CARTRIDGES.map((c) => ({
@@ -31,6 +38,38 @@ const DOMAIN_TABS: DomainTabItem[] = CARTRIDGES.map((c) => ({
 }));
 
 const FULL_SLICE: SliceWindow = { startPct: 0, endPct: 100 };
+const SETTINGS_STORAGE_KEY = "telemetrysql-settings-v1";
+const VALID_COLORMAPS = new Set<ColormapPreset>(
+	COLORMAP_OPTIONS.map((c) => c.id),
+);
+
+function loadSavedSettings(): WorkbenchSettings {
+	try {
+		const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+		if (!raw) return DEFAULT_WORKBENCH_SETTINGS;
+		const parsed = JSON.parse(raw) as Partial<WorkbenchSettings>;
+		const theme: ThemeMode = parsed.theme === "light" ? "light" : "dark";
+		const fontSize: FontSizePreset =
+			parsed.fontSize === "sm" || parsed.fontSize === "lg"
+				? parsed.fontSize
+				: "md";
+		const colormap: ColormapPreset =
+			parsed.colormap && VALID_COLORMAPS.has(parsed.colormap)
+				? parsed.colormap
+				: "telemetry";
+		return { theme, fontSize, colormap };
+	} catch {
+		return DEFAULT_WORKBENCH_SETTINGS;
+	}
+}
+
+function getThemeAccent(hex: string, theme: ThemeMode): string {
+	if (theme === "dark" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return hex;
+	const r = Math.round(Number.parseInt(hex.slice(1, 3), 16) * 0.65);
+	const g = Math.round(Number.parseInt(hex.slice(3, 5), 16) * 0.65);
+	const b = Math.round(Number.parseInt(hex.slice(5, 7), 16) * 0.65);
+	return `rgb(${r}, ${g}, ${b})`;
+}
 
 function getDefaultParams(controls: ControlDef[]): Record<string, number> {
 	const out: Record<string, number> = {};
@@ -52,6 +91,49 @@ function createInitialSignalSelection(): Record<DomainId, string[]> {
 		out[c.id] = getDefaultSignalColumns(c.traces);
 	}
 	return out;
+}
+
+function getColumnWrapperClass(
+	hasOpenPanel: boolean,
+	bothOpen: boolean,
+	isTwoCol: boolean,
+	isControlsOpen: boolean,
+): string {
+	if (!hasOpenPanel) return "shrink-0 flex flex-col gap-3 min-w-0";
+	if (isTwoCol) {
+		if (bothOpen) {
+			return isControlsOpen
+				? "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[max(560px,calc(100vh-10.5rem))]"
+				: "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[max(560px,calc(100vh-7.75rem))]";
+		}
+		return isControlsOpen
+			? "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[calc(100vh-10.5rem)]"
+			: "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[calc(100vh-7.75rem)]";
+	}
+	if (bothOpen) {
+		return isControlsOpen
+			? "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[max(560px,calc(100vh-13rem))]"
+			: "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[max(560px,calc(100vh-10.25rem))]";
+	}
+	return isControlsOpen
+		? "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[calc(100vh-13rem)]"
+		: "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[calc(100vh-10.25rem)]";
+}
+
+function getTopSectionClass(isOpen: boolean, partnerOpen: boolean): string {
+	if (!isOpen) return "shrink-0 flex flex-col min-w-0";
+	if (partnerOpen) {
+		return "flex flex-col h-[390px] sm:h-[420px] md:h-auto md:flex-[3] md:min-h-[340px] min-w-0";
+	}
+	return "flex-1 flex flex-col h-[460px] md:h-auto md:min-h-[420px] min-w-0";
+}
+
+function getBottomSectionClass(isOpen: boolean, partnerOpen: boolean): string {
+	if (!isOpen) return "shrink-0 flex flex-col min-w-0";
+	if (partnerOpen) {
+		return "flex flex-col h-[240px] md:h-auto md:flex-[2] md:min-h-[208px] min-w-0";
+	}
+	return "flex-1 flex flex-col min-h-[340px] md:h-auto min-w-0";
 }
 
 export default function App() {
@@ -83,8 +165,36 @@ export default function App() {
 	const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
 	const [queryError, setQueryError] = useState<string | null>(null);
 	const [isQuerying, setIsQuerying] = useState(false);
+	const [isControlsOpen, setIsControlsOpen] = useState(false);
+	const [isSpatialOpen, setIsSpatialOpen] = useState(true);
+	const [isAnalysisOpen, setIsAnalysisOpen] = useState(true);
+	const [isTracesOpen, setIsTracesOpen] = useState(true);
 	const [isSqlOpen, setIsSqlOpen] = useState(true);
 	const [sqlRevision, setSqlRevision] = useState(0);
+	const [modalTab, setModalTab] = useState<ModalTab | null>(null);
+	const [settings, setSettings] =
+		useState<WorkbenchSettings>(loadSavedSettings);
+
+	// Sync theme class, root font-size, and persisted settings
+	useEffect(() => {
+		const root = document.documentElement;
+		root.classList.toggle("dark", settings.theme === "dark");
+		root.classList.toggle("light", settings.theme === "light");
+		root.style.fontSize =
+			settings.fontSize === "sm"
+				? "14px"
+				: settings.fontSize === "lg"
+					? "18px"
+					: "16px";
+		try {
+			window.localStorage.setItem(
+				SETTINGS_STORAGE_KEY,
+				JSON.stringify(settings),
+			);
+		} catch {
+			// Ignore storage errors in private contexts
+		}
+	}, [settings]);
 
 	const initializedDomainsRef = useRef<Set<DomainId>>(new Set());
 	const requestIdRef = useRef(0);
@@ -162,6 +272,11 @@ export default function App() {
 		tracesRef.current?.setHoverIndex(index);
 	}, []);
 
+	const handleSyncHover = useCallback((index: number | null) => {
+		spatialRef.current?.setHoverIndex(index);
+		tracesRef.current?.setHoverIndex(index);
+	}, []);
+
 	const handleParamChange = useCallback((id: string, value: number) => {
 		setCustomSql(null);
 		setSqlRevision((r) => r + 1);
@@ -205,25 +320,62 @@ export default function App() {
 	const latestTimingMs = queryResult?.executionTimeMs ?? versionTimingMs;
 	const isBusyLoading = status === "loading" || (!queryResult && isQuerying);
 	const selectedSignals = selectedSignalsByDomain[activeDomainId] ?? [];
+	const displayAccentColor = useMemo(
+		() => getThemeAccent(activeCartridge.accentColor, settings.theme),
+		[activeCartridge.accentColor, settings.theme],
+	);
+	const themedDomainTabs = useMemo(
+		() =>
+			DOMAIN_TABS.map((d) => ({
+				...d,
+				accentColor: getThemeAccent(d.accentColor, settings.theme),
+			})),
+		[settings.theme],
+	);
+	const insights = useMemo(() => {
+		if (!queryResult || !activeCartridge.analyzeResults) return [];
+		return activeCartridge.analyzeResults(queryResult, params);
+	}, [queryResult, activeCartridge, params]);
+
+	const hasLeftOpen = isSpatialOpen || isAnalysisOpen;
+	const hasRightOpen = isTracesOpen || isSqlOpen;
+	const isTwoCol = hasLeftOpen && hasRightOpen;
+
+	const leftColClass = getColumnWrapperClass(
+		hasLeftOpen,
+		isSpatialOpen && isAnalysisOpen,
+		isTwoCol,
+		isControlsOpen,
+	);
+	const rightColClass = getColumnWrapperClass(
+		hasRightOpen,
+		isTracesOpen && isSqlOpen,
+		isTwoCol,
+		isControlsOpen,
+	);
 
 	return (
 		<div className="min-h-screen w-full flex flex-col bg-slate-950 text-slate-100">
 			<WorkbenchHeader
-				domains={DOMAIN_TABS}
+				domains={themedDomainTabs}
 				activeDomainId={activeDomainId}
 				onSelectDomain={handleSelectDomain}
 				engineStatus={status}
 				duckdbVersion={version}
 				latestTimingMs={latestTimingMs}
 				isBusy={isQuerying}
+				onOpenInfo={() => setModalTab("info")}
+				onOpenSettings={() => setModalTab("settings")}
 			/>
 
 			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-3.5 flex flex-col gap-3">
 				<ControlBar
 					subtitle={activeCartridge.subtitle}
-					accentColor={activeCartridge.accentColor}
+					accentColor={displayAccentColor}
 					controls={activeCartridge.controls}
 					values={params}
+					isOpen={isControlsOpen}
+					onToggleOpen={() => setIsControlsOpen((o) => !o)}
 					onChange={handleParamChange}
 					onReset={handleResetParams}
 					disabled={status !== "ready"}
@@ -232,45 +384,71 @@ export default function App() {
 				{(initError || queryError) && (
 					<div
 						role="alert"
-						className="rounded-xl border border-rose-500/35 bg-rose-950/40 px-4 py-2 text-xs text-rose-200 font-mono truncate"
+						className="rounded-xl border border-rose-500/35 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-2 text-xs text-rose-700 dark:text-rose-200 font-mono truncate"
 					>
 						{initError ?? queryError}
 					</div>
 				)}
 
-				{/* Two-Column Workbench: Left = Large Spatial Map, Right = Time Series + SQL */}
-				<main className="flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3 items-start">
-					{/* Left Column: Spatial View */}
-					<section
-						aria-labelledby="spatial-section-title"
-						className="flex flex-col h-[400px] sm:h-[460px] md:sticky md:top-[70px] md:h-[calc(100vh-9.25rem)] md:min-h-[460px] md:max-h-[calc(100vh-5.25rem)] min-w-0"
-					>
-						<SpatialCanvas
-							key={activeDomainId}
-							ref={spatialRef}
-							config={activeCartridge.spatial}
-							xColumn={activeCartridge.xColumn}
-							xLabel={activeCartridge.xLabel}
-							xUnit={activeCartridge.xUnit}
-							accentColor={activeCartridge.accentColor}
-							queryResult={queryResult}
-							sliceWindow={sliceWindow}
-							onHoverIndex={handleSpatialHover}
-							isLoading={isBusyLoading}
-						/>
-					</section>
+				{/* Collapsible Two-Column Workbench */}
+				<main
+					className={
+						isTwoCol
+							? "flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3 items-stretch"
+							: "flex-1 flex flex-col gap-3"
+					}
+				>
+					{/* Left Column: Spatial View + Engineer's Analysis */}
+					<div className={leftColClass}>
+						<section
+							aria-labelledby="spatial-section-title"
+							className={getTopSectionClass(isSpatialOpen, isAnalysisOpen)}
+						>
+							<SpatialCanvas
+								key={activeDomainId}
+								ref={spatialRef}
+								config={activeCartridge.spatial}
+								xColumn={activeCartridge.xColumn}
+								xLabel={activeCartridge.xLabel}
+								xUnit={activeCartridge.xUnit}
+								accentColor={displayAccentColor}
+								queryResult={queryResult}
+								sliceWindow={sliceWindow}
+								colormap={settings.colormap}
+								theme={settings.theme}
+								isOpen={isSpatialOpen}
+								onToggleOpen={() => setIsSpatialOpen((o) => !o)}
+								onChangeSlice={setSliceWindow}
+								onHoverIndex={handleSpatialHover}
+								isLoading={isBusyLoading}
+							/>
+						</section>
+
+						<section
+							aria-labelledby="analysis-section-title"
+							className={getBottomSectionClass(isAnalysisOpen, isSpatialOpen)}
+						>
+							<EngineersAnalysis
+								insights={insights}
+								queryResult={queryResult}
+								xColumn={activeCartridge.xColumn}
+								xUnit={activeCartridge.xUnit}
+								accentColor={displayAccentColor}
+								sliceWindow={sliceWindow}
+								isOpen={isAnalysisOpen}
+								isLoading={isBusyLoading}
+								onToggleOpen={() => setIsAnalysisOpen((o) => !o)}
+								onChangeSlice={setSliceWindow}
+								onHoverIndex={handleSyncHover}
+							/>
+						</section>
+					</div>
 
 					{/* Right Column: Time Series View + SQL View */}
-					<div
-						className={`flex flex-col gap-3 min-w-0 ${
-							isSqlOpen
-								? "md:min-h-[max(720px,calc(100vh-9.25rem))]"
-								: "md:h-[calc(100vh-9.25rem)] md:min-h-[460px]"
-						}`}
-					>
+					<div className={rightColClass}>
 						<section
 							aria-labelledby="traces-section-title"
-							className="flex flex-col h-[490px] sm:h-[520px] md:h-auto md:flex-[3] md:min-h-[450px] min-w-0"
+							className={getTopSectionClass(isTracesOpen, isSqlOpen)}
 						>
 							<StackedTraces
 								key={activeDomainId}
@@ -283,9 +461,13 @@ export default function App() {
 								xColumn={activeCartridge.xColumn}
 								xLabel={activeCartridge.xLabel}
 								xUnit={activeCartridge.xUnit}
-								accentColor={activeCartridge.accentColor}
+								accentColor={displayAccentColor}
 								queryResult={queryResult}
 								sliceWindow={sliceWindow}
+								theme={settings.theme}
+								fontSize={settings.fontSize}
+								isOpen={isTracesOpen}
+								onToggleOpen={() => setIsTracesOpen((o) => !o)}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleTraceHover}
 								isLoading={isBusyLoading}
@@ -294,11 +476,7 @@ export default function App() {
 
 						<section
 							aria-labelledby="sql-section-title"
-							className={`flex flex-col min-w-0 ${
-								isSqlOpen
-									? "h-[300px] md:h-auto md:flex-[2] md:min-h-[258px]"
-									: "shrink-0"
-							}`}
+							className={getBottomSectionClass(isSqlOpen, isTracesOpen)}
 						>
 							<GlassCockpit
 								key={activeDomainId}
@@ -307,7 +485,7 @@ export default function App() {
 								executionTimeMs={latestTimingMs}
 								rowCount={queryResult?.rowCount ?? null}
 								featureBadge={activeCartridge.featureBadge}
-								accentColor={activeCartridge.accentColor}
+								accentColor={displayAccentColor}
 								isCustomSql={customSql !== null}
 								sqlRevision={sqlRevision}
 								queryError={queryError}
@@ -325,6 +503,23 @@ export default function App() {
 					</div>
 				</main>
 			</div>
+
+			<WorkbenchModal
+				isOpen={modalTab !== null}
+				activeTab={modalTab ?? "info"}
+				onChangeTab={setModalTab}
+				onClose={() => setModalTab(null)}
+				settings={settings}
+				onChangeSettings={setSettings}
+				engineStatus={status}
+				duckdbVersion={version}
+				latestTimingMs={latestTimingMs}
+				rowCount={queryResult?.rowCount ?? null}
+				activeDomainName={activeCartridge.name}
+				activeCodename={activeCartridge.codename}
+				featureBadge={activeCartridge.featureBadge}
+				accentColor={displayAccentColor}
+			/>
 		</div>
 	);
 }

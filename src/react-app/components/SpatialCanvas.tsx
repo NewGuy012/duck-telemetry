@@ -6,15 +6,25 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type MouseEvent,
 	type PointerEvent,
 } from "react";
-import { Focus, MapPin, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
-import type { QueryResult, SpatialConfig } from "../types/telemetry";
+import {
+	ChevronDown,
+	Focus,
+	MapPin,
+	RotateCcw,
+	X,
+	ZoomIn,
+	ZoomOut,
+} from "lucide-react";
+import type { QueryResult, SpatialConfig, ThemeMode } from "../types/telemetry";
 import {
 	buildLegendGradient,
 	computeScaleBounds,
 	interpolateScale,
 	normalizeValue,
+	type ColormapPreset,
 } from "../utils/colorScales";
 import type { SliceWindow } from "./TimeSliceBar";
 
@@ -30,6 +40,11 @@ interface SpatialCanvasProps {
 	accentColor: string;
 	queryResult: QueryResult | null;
 	sliceWindow?: SliceWindow;
+	colormap?: ColormapPreset;
+	theme?: ThemeMode;
+	isOpen: boolean;
+	onToggleOpen: () => void;
+	onChangeSlice?: (next: SliceWindow) => void;
 	onHoverIndex?: (index: number | null) => void;
 	isLoading?: boolean;
 }
@@ -85,6 +100,50 @@ function unprojectPoint(
 	};
 }
 
+function drawPinBadge(
+	ctx: CanvasRenderingContext2D,
+	px: number,
+	py: number,
+	label: string,
+	color: string,
+	isDark = true,
+) {
+	ctx.save();
+	ctx.fillStyle = isDark ? "#020617" : "#ffffff";
+	ctx.beginPath();
+	ctx.arc(px, py, 7, 0, Math.PI * 2);
+	ctx.fill();
+
+	ctx.strokeStyle = color;
+	ctx.lineWidth = 2;
+	ctx.stroke();
+
+	ctx.fillStyle = color;
+	ctx.beginPath();
+	ctx.arc(px, py, 3, 0, Math.PI * 2);
+	ctx.fill();
+
+	ctx.font = "600 10px ui-monospace, monospace";
+	const textW = ctx.measureText(label).width;
+	const pillW = textW + 10;
+	const pillX = px - pillW / 2;
+	const pillY = py - 24;
+
+	ctx.fillStyle = isDark ? "rgba(2, 6, 23, 0.92)" : "rgba(255, 255, 255, 0.95)";
+	ctx.strokeStyle = color;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.roundRect(pillX, pillY, pillW, 15, 4);
+	ctx.fill();
+	ctx.stroke();
+
+	ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
+	ctx.textAlign = "center";
+	ctx.textBaseline = "middle";
+	ctx.fillText(label, px, pillY + 7.5);
+	ctx.restore();
+}
+
 export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>(
 	function SpatialCanvas(
 		{
@@ -95,6 +154,11 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			accentColor,
 			queryResult,
 			sliceWindow,
+			colormap = "telemetry",
+			theme = "dark",
+			isOpen,
+			onToggleOpen,
+			onChangeSlice,
 			onHoverIndex,
 			isLoading = false,
 		},
@@ -114,6 +178,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			initPanY: number;
 			moved: boolean;
 		} | null>(null);
+		const suppressNextClickRef = useRef(false);
 
 		const [selectedColorCol, setSelectedColorCol] = useState(
 			config.defaultColorColumn,
@@ -121,6 +186,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const [size, setSize] = useState({ width: 0, height: 0 });
 		const [mapView, setMapView] = useState<MapViewport>(DEFAULT_VIEWPORT);
 		const [fitSlice, setFitSlice] = useState(false);
+		const [pendingStartIdx, setPendingStartIdx] = useState<number | null>(null);
 
 		const activeColorOption = useMemo(() => {
 			return (
@@ -134,6 +200,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 		// Measure container cleanly with ResizeObserver
 		useEffect(() => {
+			if (!isOpen) return;
 			const el = containerRef.current;
 			if (!el) return;
 
@@ -148,7 +215,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			});
 			observer.observe(el);
 			return () => observer.disconnect();
-		}, []);
+		}, [isOpen]);
 
 		useEffect(() => {
 			return () => {
@@ -158,7 +225,19 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			};
 		}, []);
 
-		// Compute sliced index range from sliceWindow
+		// Allow Escape key to cancel pending click-to-slice start point
+		useEffect(() => {
+			if (pendingStartIdx === null) return;
+			const onKeyDown = (e: KeyboardEvent) => {
+				if (e.key === "Escape") {
+					setPendingStartIdx(null);
+				}
+			};
+			window.addEventListener("keydown", onKeyDown);
+			return () => window.removeEventListener("keydown", onKeyDown);
+		}, [pendingStartIdx]);
+
+		// Compute x-axis bounds & sliced range
 		const sliceInfo = useMemo(() => {
 			const isSliced =
 				Boolean(sliceWindow) &&
@@ -166,11 +245,11 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					(sliceWindow?.endPct ?? 100) < 99.95);
 
 			if (!queryResult || queryResult.rowCount === 0) {
-				return { isSliced: false, startVal: 0, endVal: 0 };
+				return { isSliced: false, xMin: 0, xMax: 100, startVal: 0, endVal: 0 };
 			}
 			const xArr = queryResult.columnData[xColumn];
 			if (!xArr || xArr.length === 0) {
-				return { isSliced: false, startVal: 0, endVal: 0 };
+				return { isSliced: false, xMin: 0, xMax: 100, startVal: 0, endVal: 0 };
 			}
 			let xMin = Number.POSITIVE_INFINITY;
 			let xMax = Number.NEGATIVE_INFINITY;
@@ -180,11 +259,16 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				if (v < xMin) xMin = v;
 				if (v > xMax) xMax = v;
 			}
+			if (!Number.isFinite(xMin) || !Number.isFinite(xMax)) {
+				return { isSliced: false, xMin: 0, xMax: 100, startVal: 0, endVal: 0 };
+			}
 			const span = Math.max(xMax - xMin, 1e-6);
 			const sPct = sliceWindow?.startPct ?? 0;
 			const ePct = sliceWindow?.endPct ?? 100;
 			return {
 				isSliced,
+				xMin,
+				xMax,
 				startVal: xMin + (sPct / 100) * span,
 				endVal: xMin + (ePct / 100) * span,
 			};
@@ -192,8 +276,9 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 		const activeFitSlice = fitSlice && sliceInfo.isSliced;
 
-		// Wheel zoom centered on mouse cursor (passive: false so we can zoom cleanly when hovering track)
+		// Wheel zoom centered on mouse cursor
 		useEffect(() => {
+			if (!isOpen) return;
 			const el = containerRef.current;
 			if (!el) return;
 
@@ -204,7 +289,6 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 				setMapView((prev) => {
 					if (e.deltaY > 0 && prev.zoom <= 1.01) {
-						// Allow natural page scrolling when zooming out at 1x
 						return prev;
 					}
 					e.preventDefault();
@@ -226,7 +310,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 			el.addEventListener("wheel", handleWheel, { passive: false });
 			return () => el.removeEventListener("wheel", handleWheel);
-		}, []);
+		}, [isOpen]);
 
 		const scaleBounds = useMemo(() => {
 			if (!queryResult || !activeColorOption) {
@@ -254,8 +338,9 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			return count;
 		}, [queryResult, config.flagColumn, xColumn, sliceInfo]);
 
-		// Draw spatial trajectory layer when data, color column, slice, viewport, or size changes
+		// Draw static spatial trajectory layer when data, color column, slice, viewport, or size changes
 		useEffect(() => {
+			if (!isOpen) return;
 			const canvas = baseCanvasRef.current;
 			const overlay = overlayCanvasRef.current;
 			if (!canvas || !overlay || size.width <= 0 || size.height <= 0) return;
@@ -275,9 +360,13 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 			overlayCtx.clearRect(0, 0, size.width, size.height);
 
+			const isDark = theme === "dark";
+
 			// Subtle coordinate background grid
 			ctx.save();
-			ctx.strokeStyle = "rgba(148, 163, 184, 0.055)";
+			ctx.strokeStyle = isDark
+				? "rgba(148, 163, 184, 0.055)"
+				: "rgba(15, 23, 42, 0.06)";
 			ctx.lineWidth = 1;
 			const gridStep = 48;
 			for (let gx = gridStep; gx < size.width; gx += gridStep) {
@@ -337,7 +426,6 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				if (vy > maxY) maxY = vy;
 			}
 
-			// Fallback to full bounds if slice had <2 points
 			if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
 				for (let i = 0; i < n; i++) {
 					const vx = Number(xArr[i]);
@@ -355,8 +443,8 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				return;
 			}
 
-			const padX = Math.max(28, Math.min(48, Math.round(size.width * 0.06)));
-			const padY = Math.max(44, Math.min(58, Math.round(size.height * 0.09)));
+			const padX = Math.max(24, Math.min(40, Math.round(size.width * 0.05)));
+			const padY = Math.max(24, Math.min(40, Math.round(size.height * 0.055)));
 			const spanX = Math.max(maxX - minX, 1e-6);
 			const spanY = Math.max(maxY - minY, 1e-6);
 			const usableW = Math.max(size.width - padX * 2, 1);
@@ -381,7 +469,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 			const stride = n > 12000 ? Math.ceil(n / 8000) : 1;
 
-			// Base track outline (dimmed when sliced so out-of-range context remains clear)
+			// Base track outline
 			ctx.save();
 			ctx.beginPath();
 			let started = false;
@@ -406,17 +494,20 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				}
 			}
 			ctx.strokeStyle = sliceInfo.isSliced
-				? "rgba(51, 65, 85, 0.45)"
-				: "rgba(30, 41, 59, 0.85)";
+				? isDark
+					? "rgba(51, 65, 85, 0.45)"
+					: "rgba(148, 163, 184, 0.45)"
+				: isDark
+					? "rgba(30, 41, 59, 0.85)"
+					: "rgba(203, 213, 225, 0.9)";
 			ctx.lineWidth = sliceInfo.isSliced ? 5 : 8;
 			ctx.lineCap = "round";
 			ctx.lineJoin = "round";
 			ctx.stroke();
 
-			// Colored telemetry segments (only active slice when sliced)
+			// Colored telemetry segments
 			const kind = activeColorOption?.scale ?? "sequential";
 			if (sliceInfo.isSliced) {
-				// Casing underneath the active sliced segment
 				ctx.beginPath();
 				let sliceStarted = false;
 				for (let i = 0; i < n; i += stride) {
@@ -435,7 +526,9 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 						ctx.lineTo(pt.px, pt.py);
 					}
 				}
-				ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
+				ctx.strokeStyle = isDark
+					? "rgba(15, 23, 42, 0.9)"
+					: "rgba(226, 232, 240, 0.95)";
 				ctx.lineWidth = 8.5;
 				ctx.stroke();
 			}
@@ -458,7 +551,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				if (prevPt) {
 					const rawC = colorArr ? Number(colorArr[i]) : 0.5;
 					const norm = normalizeValue(rawC, scaleBounds.min, scaleBounds.max);
-					ctx.strokeStyle = interpolateScale(norm, kind);
+					ctx.strokeStyle = interpolateScale(norm, kind, colormap);
 					ctx.beginPath();
 					ctx.moveTo(prevPt.px, prevPt.py);
 					ctx.lineTo(pt.px, pt.py);
@@ -467,7 +560,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				prevPt = pt;
 			}
 
-			// Flagged markers (within active slice if sliced)
+			// Flagged markers
 			if (flagArr) {
 				ctx.fillStyle = config.flagColor ?? "#f43f5e";
 				const flagStep = Math.max(1, Math.floor(n / 2500));
@@ -488,15 +581,41 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			const startY = Number(yArr[0]);
 			if (Number.isFinite(startX) && Number.isFinite(startY)) {
 				const startPt = projectPoint(startX, startY, transform);
-				ctx.fillStyle = "#020617";
+				ctx.fillStyle = isDark ? "#020617" : "#ffffff";
 				ctx.beginPath();
 				ctx.arc(startPt.px, startPt.py, 6, 0, Math.PI * 2);
 				ctx.fill();
 
-				ctx.fillStyle = "#f8fafc";
+				ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
 				ctx.beginPath();
 				ctx.arc(startPt.px, startPt.py, 4, 0, Math.PI * 2);
 				ctx.fill();
+			}
+
+			// Slice start / end markers when sliced
+			if (sliceInfo.isSliced && axisArr) {
+				let sliceFirst = -1;
+				let sliceLast = -1;
+				for (let i = 0; i < n; i++) {
+					if (isInSlice(i)) {
+						if (sliceFirst === -1) sliceFirst = i;
+						sliceLast = i;
+					}
+				}
+				if (sliceFirst >= 0 && sliceLast >= 0) {
+					const pStart = projectPoint(
+						Number(xArr[sliceFirst]),
+						Number(yArr[sliceFirst]),
+						transform,
+					);
+					const pEnd = projectPoint(
+						Number(xArr[sliceLast]),
+						Number(yArr[sliceLast]),
+						transform,
+					);
+					drawPinBadge(ctx, pStart.px, pStart.py, "S", "#10b981", isDark);
+					drawPinBadge(ctx, pEnd.px, pEnd.py, "E", accentColor, isDark);
+				}
 			}
 
 			ctx.restore();
@@ -509,18 +628,20 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			config.flagColumn,
 			config.flagColor,
 			xColumn,
+			accentColor,
 			activeColorOption,
 			scaleBounds,
 			sliceInfo,
 			activeFitSlice,
 			mapView,
+			colormap,
+			theme,
+			isOpen,
 		]);
 
-		const renderHoverAt = useCallback(
-			(index: number | null) => {
-				if (index === lastHoverIdxRef.current) return;
-				lastHoverIdxRef.current = index;
-
+		// Render overlay canvas (hover target + pending click-slice start pin & live segment preview)
+		const renderOverlay = useCallback(
+			(hoverIdx: number | null) => {
 				const overlay = overlayCanvasRef.current;
 				const hud = hudRef.current;
 				const transform = transformRef.current;
@@ -533,31 +654,96 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 				ctx.clearRect(0, 0, transform.width, transform.height);
 
+				const xArr = queryResult?.columnData[config.xColumn];
+				const yArr = queryResult?.columnData[config.yColumn];
+				const axisArr = queryResult?.columnData[xColumn];
+
+				// Draw live slice preview path + pending start pin when user clicked first slice point
 				if (
-					index === null ||
+					pendingStartIdx !== null &&
+					queryResult &&
+					xArr &&
+					yArr &&
+					pendingStartIdx >= 0 &&
+					pendingStartIdx < queryResult.rowCount
+				) {
+					if (hoverIdx !== null && axisArr && hoverIdx >= 0 && hoverIdx < queryResult.rowCount) {
+						const x1 = Number(axisArr[pendingStartIdx]);
+						const x2 = Number(axisArr[hoverIdx]);
+						const lo = Math.min(x1, x2);
+						const hi = Math.max(x1, x2);
+						const stride =
+							queryResult.rowCount > 12000
+								? Math.ceil(queryResult.rowCount / 6000)
+								: 1;
+						ctx.save();
+						ctx.beginPath();
+						let started = false;
+						for (let i = 0; i < queryResult.rowCount; i += stride) {
+							const ax = Number(axisArr[i]);
+							if (ax < lo || ax > hi) {
+								started = false;
+								continue;
+							}
+							const pt = projectPoint(Number(xArr[i]), Number(yArr[i]), transform);
+							if (!started) {
+								ctx.moveTo(pt.px, pt.py);
+								started = true;
+							} else {
+								ctx.lineTo(pt.px, pt.py);
+							}
+						}
+						ctx.strokeStyle = "#34d399";
+						ctx.lineWidth = 4.5;
+						ctx.lineCap = "round";
+						ctx.stroke();
+						ctx.restore();
+					}
+
+					const sx = Number(xArr[pendingStartIdx]);
+					const sy = Number(yArr[pendingStartIdx]);
+					if (Number.isFinite(sx) && Number.isFinite(sy)) {
+						const sPt = projectPoint(sx, sy, transform);
+						drawPinBadge(
+							ctx,
+							sPt.px,
+							sPt.py,
+							"START",
+							"#10b981",
+							theme === "dark",
+						);
+					}
+				}
+
+				if (
+					hoverIdx === null ||
 					!queryResult ||
-					index < 0 ||
-					index >= queryResult.rowCount
+					!xArr ||
+					!yArr ||
+					hoverIdx < 0 ||
+					hoverIdx >= queryResult.rowCount
 				) {
 					if (hud) {
-						hud.textContent = "Hover path or traces · Scroll/drag map to zoom & pan";
-						hud.dataset.active = "false";
+						hud.textContent =
+							pendingStartIdx !== null && axisArr
+								? `Start: ${Number(axisArr[pendingStartIdx]).toFixed(1)} ${xUnit} — click end point`
+								: "Click start & end to slice · Drag to pan · Double-click to reset";
+						hud.dataset.active = pendingStartIdx !== null ? "true" : "false";
 					}
 					return;
 				}
 
-				const xArr = queryResult.columnData[config.xColumn];
-				const yArr = queryResult.columnData[config.yColumn];
-				if (!xArr || !yArr) return;
-
-				const vx = Number(xArr[index]);
-				const vy = Number(yArr[index]);
+				const vx = Number(xArr[hoverIdx]);
+				const vy = Number(yArr[hoverIdx]);
 				if (!Number.isFinite(vx) || !Number.isFinite(vy)) return;
 
 				const pt = projectPoint(vx, vy, transform);
+				const isDark = theme === "dark";
 
 				ctx.save();
-				ctx.fillStyle = "rgba(248, 250, 252, 0.18)";
+				ctx.fillStyle = isDark
+					? "rgba(248, 250, 252, 0.18)"
+					: "rgba(15, 23, 42, 0.12)";
 				ctx.beginPath();
 				ctx.arc(pt.px, pt.py, 12, 0, Math.PI * 2);
 				ctx.fill();
@@ -568,18 +754,27 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				ctx.arc(pt.px, pt.py, 6.5, 0, Math.PI * 2);
 				ctx.stroke();
 
-				ctx.fillStyle = "#f8fafc";
+				ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
 				ctx.beginPath();
 				ctx.arc(pt.px, pt.py, 3, 0, Math.PI * 2);
 				ctx.fill();
 				ctx.restore();
 
 				if (hud) {
-					const axisVal = queryResult.columnData[xColumn]?.[index];
-					const metricVal = activeColorOption
-						? queryResult.columnData[activeColorOption.column]?.[index]
-						: undefined;
+					const axisVal = axisArr?.[hoverIdx];
 					const axisNum = Number(axisVal);
+					if (pendingStartIdx !== null && axisArr) {
+						const startNum = Number(axisArr[pendingStartIdx]);
+						const lo = Math.min(startNum, axisNum);
+						const hi = Math.max(startNum, axisNum);
+						hud.textContent = `Slice preview: ${lo.toFixed(1)} – ${hi.toFixed(1)} ${xUnit} (click to apply)`;
+						hud.dataset.active = "true";
+						return;
+					}
+
+					const metricVal = activeColorOption
+						? queryResult.columnData[activeColorOption.column]?.[hoverIdx]
+						: undefined;
 					const metricNum = Number(metricVal);
 					const axisLabel = Number.isFinite(axisNum)
 						? `${xLabel}: ${axisNum.toFixed(1)} ${xUnit}`
@@ -603,23 +798,67 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				xUnit,
 				accentColor,
 				activeColorOption,
+				pendingStartIdx,
+				theme,
 			],
 		);
+
+		// Redraw overlay whenever pendingStartIdx or mapView changes
+		useEffect(() => {
+			renderOverlay(lastHoverIdxRef.current);
+		}, [renderOverlay, mapView, size, sliceInfo]);
 
 		useImperativeHandle(
 			ref,
 			() => ({
 				setHoverIndex(index: number | null) {
-					renderHoverAt(index);
+					if (index === lastHoverIdxRef.current) return;
+					lastHoverIdxRef.current = index;
+					renderOverlay(index);
 				},
 			}),
-			[renderHoverAt],
+			[renderOverlay],
+		);
+
+		const findNearestTrackIndex = useCallback(
+			(px: number, py: number, maxDistPx = 32): number | null => {
+				const transform = transformRef.current;
+				if (!transform || !queryResult || queryResult.rowCount === 0) {
+					return null;
+				}
+				const xArr = queryResult.columnData[config.xColumn];
+				const yArr = queryResult.columnData[config.yColumn];
+				if (!xArr || !yArr) return null;
+
+				const { worldX, worldY } = unprojectPoint(px, py, transform);
+				let bestIdx = -1;
+				let bestDistSq = Number.POSITIVE_INFINITY;
+				for (let i = 0; i < queryResult.rowCount; i++) {
+					const vx = Number(xArr[i]);
+					const vy = Number(yArr[i]);
+					if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+					const dx = vx - worldX;
+					const dy = vy - worldY;
+					const dSq = dx * dx + dy * dy;
+					if (dSq < bestDistSq) {
+						bestDistSq = dSq;
+						bestIdx = i;
+					}
+				}
+				const effectiveScale = transform.baseScale * transform.zoom;
+				const pixelDistSq = bestDistSq * effectiveScale * effectiveScale;
+				return bestIdx >= 0 && pixelDistSq <= maxDistPx * maxDistPx
+					? bestIdx
+					: null;
+			},
+			[queryResult, config.xColumn, config.yColumn],
 		);
 
 		const handlePointerDown = useCallback(
 			(e: PointerEvent<HTMLDivElement>) => {
 				if (e.button !== 0) return;
 				e.currentTarget.setPointerCapture(e.pointerId);
+				suppressNextClickRef.current = false;
 				panDragRef.current = {
 					startClientX: e.clientX,
 					startClientY: e.clientY,
@@ -639,6 +878,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					const dy = e.clientY - drag.startClientY;
 					if (drag.moved || Math.hypot(dx, dy) > 4) {
 						drag.moved = true;
+						suppressNextClickRef.current = true;
 						setMapView((prev) => ({
 							...prev,
 							panX: drag.initPanX + dx,
@@ -649,10 +889,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				}
 
 				const container = containerRef.current;
-				const transform = transformRef.current;
-				if (!container || !transform || !queryResult || queryResult.rowCount === 0) {
-					return;
-				}
+				if (!container) return;
 				const rect = container.getBoundingClientRect();
 				const px = e.clientX - rect.left;
 				const py = e.clientY - rect.top;
@@ -663,41 +900,15 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 				rafHoverRef.current = window.requestAnimationFrame(() => {
 					rafHoverRef.current = null;
-					const xArr = queryResult.columnData[config.xColumn];
-					const yArr = queryResult.columnData[config.yColumn];
-					if (!xArr || !yArr) return;
-
-					const { worldX, worldY } = unprojectPoint(px, py, transform);
-
-					let bestIdx = -1;
-					let bestDistSq = Number.POSITIVE_INFINITY;
-					const n = queryResult.rowCount;
-					for (let i = 0; i < n; i++) {
-						const vx = Number(xArr[i]);
-						const vy = Number(yArr[i]);
-						if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-						const dx = vx - worldX;
-						const dy = vy - worldY;
-						const dSq = dx * dx + dy * dy;
-						if (dSq < bestDistSq) {
-							bestDistSq = dSq;
-							bestIdx = i;
-						}
+					const matchedIdx = findNearestTrackIndex(px, py, 32);
+					if (matchedIdx !== lastHoverIdxRef.current) {
+						lastHoverIdxRef.current = matchedIdx;
+						renderOverlay(matchedIdx);
+						onHoverIndex?.(matchedIdx);
 					}
-
-					const effectiveScale = transform.baseScale * transform.zoom;
-					const maxDistPx = 30;
-					const pixelDistSq = bestDistSq * effectiveScale * effectiveScale;
-					const matchedIdx =
-						bestIdx >= 0 && pixelDistSq <= maxDistPx * maxDistPx
-							? bestIdx
-							: null;
-
-					renderHoverAt(matchedIdx);
-					onHoverIndex?.(matchedIdx);
 				});
 			},
-			[queryResult, config.xColumn, config.yColumn, renderHoverAt, onHoverIndex],
+			[findNearestTrackIndex, renderOverlay, onHoverIndex],
 		);
 
 		const handlePointerUp = useCallback((e: PointerEvent<HTMLDivElement>) => {
@@ -715,9 +926,85 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				window.cancelAnimationFrame(rafHoverRef.current);
 				rafHoverRef.current = null;
 			}
-			renderHoverAt(null);
+			lastHoverIdxRef.current = null;
+			renderOverlay(null);
 			onHoverIndex?.(null);
-		}, [renderHoverAt, onHoverIndex]);
+		}, [renderOverlay, onHoverIndex]);
+
+		// Click once to set slice start, click again to set slice end
+		const handleCanvasClick = useCallback(
+			(e: MouseEvent<HTMLDivElement>) => {
+				if (suppressNextClickRef.current) {
+					suppressNextClickRef.current = false;
+					return;
+				}
+				if (e.detail > 1) return;
+
+				const container = containerRef.current;
+				if (!container || !queryResult || queryResult.rowCount === 0) return;
+
+				const rect = container.getBoundingClientRect();
+				const matchedIdx = findNearestTrackIndex(
+					e.clientX - rect.left,
+					e.clientY - rect.top,
+					36,
+				);
+				if (matchedIdx === null) return;
+
+				if (pendingStartIdx === null) {
+					setPendingStartIdx(matchedIdx);
+					return;
+				}
+
+				const axisArr = queryResult.columnData[xColumn];
+				if (!axisArr) {
+					setPendingStartIdx(null);
+					return;
+				}
+
+				const x1 = Number(axisArr[pendingStartIdx]);
+				const x2 = Number(axisArr[matchedIdx]);
+				if (!Number.isFinite(x1) || !Number.isFinite(x2)) {
+					setPendingStartIdx(null);
+					return;
+				}
+
+				const span = Math.max(sliceInfo.xMax - sliceInfo.xMin, 1e-6);
+				const lo = Math.min(x1, x2);
+				const hi = Math.max(x1, x2);
+				let startPct = Math.max(
+					0,
+					Math.min(99.5, ((lo - sliceInfo.xMin) / span) * 100),
+				);
+				let endPct = Math.min(
+					100,
+					Math.max(startPct + 0.5, ((hi - sliceInfo.xMin) / span) * 100),
+				);
+				if (endPct - startPct < 0.5) {
+					startPct = Math.max(0, startPct - 0.25);
+					endPct = Math.min(100, startPct + 0.5);
+				}
+
+				setPendingStartIdx(null);
+				onChangeSlice?.({ startPct, endPct });
+			},
+			[
+				queryResult,
+				findNearestTrackIndex,
+				pendingStartIdx,
+				xColumn,
+				sliceInfo.xMin,
+				sliceInfo.xMax,
+				onChangeSlice,
+			],
+		);
+
+		const handleDoubleClick = useCallback(() => {
+			setPendingStartIdx(null);
+			setMapView(DEFAULT_VIEWPORT);
+			setFitSlice(false);
+			onChangeSlice?.({ startPct: 0, endPct: 100 });
+		}, [onChangeSlice]);
 
 		const handleZoomButton = (factor: number) => {
 			setMapView((prev) => {
@@ -736,66 +1023,41 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			mapView.zoom > 1.01 ||
 			Math.abs(mapView.panX) > 1 ||
 			Math.abs(mapView.panY) > 1 ||
-			activeFitSlice;
+			activeFitSlice ||
+			sliceInfo.isSliced ||
+			pendingStartIdx !== null;
 
 		return (
 			<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden">
-				{/* Section Header */}
-				<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/60 px-4 py-2.5 flex flex-col gap-1.5">
-					<div className="flex items-center justify-between gap-2">
-						<div className="flex items-center gap-2.5 min-w-0">
-							<div
-								className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
-								style={{
-									borderColor: `${accentColor}35`,
-									backgroundColor: `${accentColor}12`,
-									color: accentColor,
-								}}
-							>
-								<MapPin className="h-3.5 w-3.5" />
-							</div>
-							<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-								<span
-									className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-									style={{ color: accentColor }}
-								>
-									Spatial View
-								</span>
-								<h2
-									id="spatial-section-title"
-									className="text-xs sm:text-sm font-semibold text-slate-100 truncate"
-								>
-									{config.title}
-								</h2>
-							</div>
-						</div>
-
-						<label className="flex items-center gap-2 text-xs text-slate-400 shrink-0">
-							<span className="hidden sm:inline font-medium">Color by</span>
-							<select
-								value={activeColorOption?.column ?? ""}
-								onChange={(e) => setSelectedColorCol(e.target.value)}
-								aria-label="Color spatial trajectory by metric"
-								className="rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1 text-xs font-mono text-slate-100 focus:border-cyan-500/60 focus:outline-none cursor-pointer"
-							>
-								{config.colorOptions.map((opt) => (
-									<option key={opt.column} value={opt.column}>
-										{opt.label} ({opt.unit})
-									</option>
-								))}
-							</select>
-						</label>
+				{/* Condensed Section Header */}
+				<div
+					title={config.description}
+					className="shrink-0 border-b border-slate-800/80 bg-slate-900/60 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
+				>
+					<div className="flex items-center gap-2 min-w-0 flex-1 basis-40 overflow-hidden">
+						<MapPin
+							className="h-3.5 w-3.5 shrink-0"
+							style={{ color: accentColor }}
+						/>
+						<span
+							className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
+							style={{ color: accentColor }}
+						>
+							Spatial View
+						</span>
+						<h2
+							id="spatial-section-title"
+							className="text-xs font-semibold text-slate-100 truncate"
+						>
+							{config.title}
+						</h2>
 					</div>
 
-					<div className="flex items-center justify-between gap-2 pl-9.5 min-w-0">
-						<p className="text-[11px] text-slate-400 truncate">
-							{config.description ??
-								"2D trajectory colored by selected telemetry metric."}
-						</p>
-						{config.flagLabel && flaggedCount > 0 && (
+					<div className="flex items-center gap-2 shrink-0">
+						{isOpen && config.flagLabel && flaggedCount > 0 && (
 							<span
 								title="Points exceeding active threshold parameter"
-								className="shrink-0 inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-300"
+								className="hidden sm:inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300"
 							>
 								<span
 									className="h-1.5 w-1.5 rounded-full"
@@ -804,45 +1066,54 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 								{flaggedCount.toLocaleString()} {config.flagLabel}
 							</span>
 						)}
+						{isOpen && (
+							<label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+								<span className="hidden lg:inline font-medium">Color</span>
+								<select
+									value={activeColorOption?.column ?? ""}
+									onChange={(e) => setSelectedColorCol(e.target.value)}
+									aria-label="Color spatial trajectory by metric"
+									className="rounded border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-[11px] font-mono text-slate-100 focus:border-cyan-500/60 focus:outline-none cursor-pointer"
+								>
+									{config.colorOptions.map((opt) => (
+										<option key={opt.column} value={opt.column}>
+											{opt.label} ({opt.unit})
+										</option>
+									))}
+								</select>
+							</label>
+						)}
+
+						<button
+							type="button"
+							onClick={onToggleOpen}
+							aria-expanded={isOpen}
+							aria-label={isOpen ? "Collapse spatial view" : "Expand spatial view"}
+							className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+						>
+							<span>{isOpen ? "Hide" : "Show"}</span>
+							<ChevronDown
+								className={`h-3 w-3 transition-transform duration-150 ${
+									isOpen ? "rotate-180" : ""
+								}`}
+							/>
+						</button>
 					</div>
 				</div>
 
-				{/* Canvas Body */}
-				<div
-					ref={containerRef}
-					onPointerDown={handlePointerDown}
-					onPointerMove={handlePointerMove}
-					onPointerUp={handlePointerUp}
-					onPointerCancel={handlePointerUp}
-					onPointerLeave={handlePointerLeave}
-					onDoubleClick={() => {
-						setMapView(DEFAULT_VIEWPORT);
-						setFitSlice(false);
-					}}
-					className="relative flex-1 min-h-0 cursor-crosshair bg-slate-950/50 select-none touch-none"
-				>
-					<canvas
-						ref={baseCanvasRef}
-						className="absolute inset-0 h-full w-full block"
-					/>
-					<canvas
-						ref={overlayCanvasRef}
-						className="absolute inset-0 h-full w-full block pointer-events-none"
-					/>
-
-					{/* Top-Left Map Zoom & Slice Focus Controls */}
-					<div
-						onPointerDown={(e) => e.stopPropagation()}
-						className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5"
-					>
-						<div className="inline-flex items-center rounded-lg border border-slate-800/90 bg-slate-950/90 overflow-hidden">
+				{isOpen && (
+					<>
+						{/* Dedicated Map Controls & Readout Strip (zero overlap with canvas) */}
+				<div className="shrink-0 border-b border-slate-800/70 bg-slate-900/35 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none">
+					<div className="flex flex-wrap items-center gap-1.5">
+						<div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950/90 overflow-hidden">
 							<button
 								type="button"
 								onClick={() => handleZoomButton(1 / 1.35)}
 								disabled={mapView.zoom <= 1.01}
 								title="Zoom out map"
 								aria-label="Zoom out map"
-								className="p-1.5 text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:text-slate-600 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+								className="p-1 text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:text-slate-600 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
 							>
 								<ZoomOut className="h-3.5 w-3.5" />
 							</button>
@@ -852,14 +1123,14 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 								disabled={mapView.zoom >= 15.9}
 								title="Zoom in map"
 								aria-label="Zoom in map"
-								className="p-1.5 text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:text-slate-600 disabled:hover:bg-transparent border-l border-slate-800 cursor-pointer disabled:cursor-not-allowed"
+								className="p-1 text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:text-slate-600 disabled:hover:bg-transparent border-l border-slate-800 cursor-pointer disabled:cursor-not-allowed"
 							>
 								<ZoomIn className="h-3.5 w-3.5" />
 							</button>
 						</div>
 
 						{mapView.zoom > 1.01 && (
-							<span className="rounded-lg border border-slate-800/90 bg-slate-950/90 px-2 py-1 text-[10px] font-mono tabular-nums text-slate-300">
+							<span className="rounded border border-slate-800 bg-slate-950/90 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300">
 								{mapView.zoom.toFixed(1)}×
 							</span>
 						)}
@@ -871,11 +1142,11 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 									setFitSlice((f) => !f);
 									setMapView(DEFAULT_VIEWPORT);
 								}}
-								title="Frame map tightly around the active time/distance slice"
-								className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer ${
+								title="Frame map tightly around the active slice"
+								className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
 									activeFitSlice
-										? "border-cyan-500/50 bg-cyan-500/20 text-cyan-200"
-										: "border-slate-800/90 bg-slate-950/90 text-slate-300 hover:border-slate-700 hover:text-slate-100"
+										? "border-cyan-500/50 bg-cyan-500/20 text-cyan-700 dark:text-cyan-200"
+										: "border-slate-800 bg-slate-950/90 text-slate-300 hover:border-slate-700 hover:text-slate-100"
 								}`}
 							>
 								<Focus className="h-3 w-3" />
@@ -883,51 +1154,102 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 							</button>
 						)}
 
-						{isViewModified && (
+						{pendingStartIdx !== null && (
 							<button
 								type="button"
-								onClick={() => {
-									setMapView(DEFAULT_VIEWPORT);
-									setFitSlice(false);
-								}}
-								title="Reset map zoom and pan"
-								className="inline-flex items-center gap-1 rounded-lg border border-slate-800/90 bg-slate-950/90 px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+								onClick={() => setPendingStartIdx(null)}
+								title="Cancel click-to-slice start point (Esc)"
+								className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
 							>
-								<RotateCcw className="h-2.5 w-2.5" />
-								<span>Reset</span>
+								<X className="h-3 w-3" />
+								<span>Cancel Start</span>
 							</button>
 						)}
+
+						<button
+							type="button"
+							disabled={!isViewModified}
+							onClick={handleDoubleClick}
+							title="Reset map zoom, pan, and slice (or double-click map)"
+							className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+								isViewModified
+									? "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 cursor-pointer"
+									: "border-slate-800/60 bg-slate-950/40 text-slate-600 cursor-not-allowed"
+							}`}
+						>
+							<RotateCcw className="h-2.5 w-2.5" />
+							<span>Reset</span>
+						</button>
 					</div>
 
-					{/* Live Scrub Readout HUD */}
+					{/* Live Scrub & Slice Prompt Readout */}
 					<div
 						ref={hudRef}
 						data-active="false"
-						className="pointer-events-none absolute top-3 right-3 rounded-lg border border-slate-800/90 bg-slate-950/90 px-2.5 py-1 text-[11px] font-mono tabular-nums text-slate-400 data-[active=true]:border-slate-700 data-[active=true]:text-slate-100 transition-colors duration-100 max-w-[55%] truncate"
+						className="min-w-0 max-w-full truncate rounded border border-slate-800/90 bg-slate-950/80 px-2 py-0.5 text-[10px] font-mono tabular-nums text-slate-400 data-[active=true]:border-slate-700 data-[active=true]:text-slate-100 transition-colors"
 					>
-						Hover path or traces · Scroll/drag map to zoom & pan
+						Click start & end to slice · Drag to pan · Double-click to reset
 					</div>
+				</div>
 
-					{/* Color Scale Legend */}
-					{activeColorOption && queryResult && queryResult.rowCount > 0 && (
-						<div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-lg border border-slate-800/90 bg-slate-950/90 px-2.5 py-1.5 text-[11px] font-mono tabular-nums text-slate-300">
-							<span className="text-slate-400">{activeColorOption.label}:</span>
-							<span>{scaleBounds.min.toFixed(1)}</span>
-							<div
-								className="h-2 w-24 rounded-full"
-								style={{
-									background: buildLegendGradient(activeColorOption.scale),
-								}}
-							/>
-							<span>
-								{scaleBounds.max.toFixed(1)} {activeColorOption.unit}
+				{/* Canvas Body */}
+				<div
+					ref={containerRef}
+					onPointerDown={handlePointerDown}
+					onPointerMove={handlePointerMove}
+					onPointerUp={handlePointerUp}
+					onPointerCancel={handlePointerUp}
+					onPointerLeave={handlePointerLeave}
+					onClick={handleCanvasClick}
+					onDoubleClick={handleDoubleClick}
+					className="relative flex-1 min-h-0 cursor-crosshair bg-slate-950/50 select-none touch-none"
+				>
+					<canvas
+						ref={baseCanvasRef}
+						className="absolute inset-0 h-full w-full block"
+					/>
+					<canvas
+						ref={overlayCanvasRef}
+						className="absolute inset-0 h-full w-full block pointer-events-none"
+					/>
+
+					{/* Empty / Loading Overlay */}
+					{(!queryResult || queryResult.rowCount === 0 || isLoading) && (
+						<div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40">
+							<span className="rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-xs font-mono text-slate-400">
+								{isLoading ? "Running DuckDB query..." : "No spatial rows"}
 							</span>
 						</div>
 					)}
+				</div>
 
-					{/* Marker Key */}
-					{queryResult && queryResult.rowCount > 0 && (
-						<div className="pointer-events-none hidden sm:flex items-center gap-3 absolute bottom-3 right-3 rounded-lg border border-slate-800/90 bg-slate-950/90 px-2.5 py-1.5 text-[10px] font-mono text-slate-400">
+				{/* Dedicated Legend Footer (never overlaps canvas) */}
+				{queryResult && queryResult.rowCount > 0 && (
+					<div className="shrink-0 border-t border-slate-800/70 bg-slate-900/35 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none">
+						{activeColorOption ? (
+							<div className="flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-300">
+								<span className="text-slate-400">
+									{activeColorOption.label}:
+								</span>
+								<span>{scaleBounds.min.toFixed(1)}</span>
+								<div
+									className="h-1.5 w-20 rounded-full"
+									style={{
+										background: buildLegendGradient(
+											activeColorOption.scale,
+											colormap,
+										),
+									}}
+								/>
+								<span>
+									{scaleBounds.max.toFixed(1)} {activeColorOption.unit}
+								</span>
+							</div>
+						) : (
+							<span />
+						)}
+
+						<div className="flex items-center gap-3 text-[10px] font-mono text-slate-400">
 							<span className="inline-flex items-center gap-1.5">
 								<span className="h-2 w-2 rounded-full bg-slate-100 ring-2 ring-slate-950" />
 								Start
@@ -942,17 +1264,10 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 								</span>
 							)}
 						</div>
-					)}
-
-					{/* Empty / Loading Overlay */}
-					{(!queryResult || queryResult.rowCount === 0 || isLoading) && (
-						<div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40">
-							<span className="rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-xs font-mono text-slate-400">
-								{isLoading ? "Running DuckDB query..." : "No spatial rows"}
-							</span>
-						</div>
-					)}
-				</div>
+					</div>
+				)}
+					</>
+				)}
 			</div>
 		);
 	},

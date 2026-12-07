@@ -1,4 +1,4 @@
-import { Database } from "lucide-react";
+import { Database, Info, Settings } from "lucide-react";
 import type { EngineStatus } from "../db/useDuckDB";
 import type { DomainId } from "../types/telemetry";
 
@@ -17,6 +17,8 @@ interface WorkbenchHeaderProps {
 	duckdbVersion: string | null;
 	latestTimingMs: number | null;
 	isBusy?: boolean;
+	onOpenInfo: () => void;
+	onOpenSettings: () => void;
 }
 
 export function WorkbenchHeader({
@@ -27,6 +29,8 @@ export function WorkbenchHeader({
 	duckdbVersion,
 	latestTimingMs,
 	isBusy = false,
+	onOpenInfo,
+	onOpenSettings,
 }: WorkbenchHeaderProps) {
 	const activeDomain =
 		domains.find((d) => d.id === activeDomainId) ?? domains[0];
@@ -42,7 +46,7 @@ export function WorkbenchHeader({
 
 	return (
 		<header className="sticky top-0 z-30 shrink-0 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md select-none">
-			<div className="max-w-[1920px] mx-auto px-3 sm:px-4 min-h-13 py-2 flex flex-wrap items-center justify-between gap-3">
+			<div className="max-w-[1920px] mx-auto px-3 sm:px-4 min-h-12 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
 				{/* Brand & Active Cartridge */}
 				<div className="flex items-center gap-2.5 min-w-0">
 					<img
@@ -57,7 +61,7 @@ export function WorkbenchHeader({
 							</span>
 							{activeDomain && (
 								<span
-									className="hidden sm:inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-mono font-medium"
+									className="hidden sm:inline-flex items-center rounded px-1.5 py-0.25 text-[10px] font-mono font-medium"
 									style={{
 										backgroundColor: `${activeDomain.accentColor}15`,
 										color: activeDomain.accentColor,
@@ -68,7 +72,7 @@ export function WorkbenchHeader({
 								</span>
 							)}
 						</div>
-						<span className="hidden lg:block text-[10px] text-slate-500">
+						<span className="hidden xl:block text-[10px] text-slate-500">
 							In-browser DuckDB-Wasm telemetry workbench
 						</span>
 					</div>
@@ -115,41 +119,60 @@ export function WorkbenchHeader({
 					</nav>
 				</div>
 
-				{/* DuckDB Runtime Status Pill */}
-				<div
-					title="Queries run locally inside a DuckDB-Wasm browser Web Worker"
-					className="order-2 sm:order-3 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-xs font-mono tabular-nums"
-				>
-					<span
-						className={`h-2 w-2 rounded-full shrink-0 ${
-							engineStatus === "ready"
-								? isBusy
-									? "bg-cyan-400 animate-pulse"
-									: "bg-emerald-400"
-								: engineStatus === "loading"
-									? "bg-amber-400 animate-pulse"
-									: "bg-rose-500"
-						}`}
-					/>
-					<Database className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-					<span className="text-slate-200 font-medium">
-						{engineStatus === "ready"
-							? duckdbVersion ?? "DuckDB"
-							: statusText}
-					</span>
-					{engineStatus === "ready" && (
-						<span className="hidden md:inline text-emerald-400/90 text-[11px]">
-							{statusText}
+				{/* DuckDB Engine Pill + Info + Settings */}
+				<div className="order-2 sm:order-3 flex items-center gap-1.5">
+					<button
+						type="button"
+						onClick={onOpenInfo}
+						title="About DuckDB-Wasm in-browser SQL engine"
+						className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-xs font-mono tabular-nums hover:border-slate-700 transition-colors cursor-pointer"
+					>
+						<span
+							className={`h-2 w-2 rounded-full shrink-0 ${
+								engineStatus === "ready"
+									? isBusy
+										? "bg-cyan-400 animate-pulse"
+										: "bg-emerald-400"
+									: engineStatus === "loading"
+										? "bg-amber-400 animate-pulse"
+										: "bg-rose-500"
+							}`}
+						/>
+						<Database className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+						<span className="text-slate-200 font-medium">
+							{engineStatus === "ready"
+								? `DuckDB ${duckdbVersion ?? ""}`.trim()
+								: statusText}
 						</span>
-					)}
-					{latestTimingMs !== null && engineStatus === "ready" && (
-						<>
-							<span className="text-slate-700">·</span>
-							<span className="text-slate-300">
-								{latestTimingMs.toFixed(1)} ms
-							</span>
-						</>
-					)}
+						{latestTimingMs !== null && engineStatus === "ready" && (
+							<>
+								<span className="hidden md:inline text-slate-700">·</span>
+								<span className="hidden md:inline text-slate-400">
+									{latestTimingMs.toFixed(1)} ms
+								</span>
+							</>
+						)}
+					</button>
+
+					<button
+						type="button"
+						onClick={onOpenInfo}
+						aria-label="About DuckDB Engine"
+						title="About DuckDB Engine"
+						className="rounded-lg border border-slate-800 bg-slate-900/60 p-1.5 text-slate-400 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+					>
+						<Info className="h-4 w-4" />
+					</button>
+
+					<button
+						type="button"
+						onClick={onOpenSettings}
+						aria-label="Workbench Settings"
+						title="Settings (Theme, Font Size, Colormap)"
+						className="rounded-lg border border-slate-800 bg-slate-900/60 p-1.5 text-slate-400 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+					>
+						<Settings className="h-4 w-4" />
+					</button>
 				</div>
 			</div>
 		</header>

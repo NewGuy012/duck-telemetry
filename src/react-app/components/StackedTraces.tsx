@@ -8,7 +8,7 @@ import {
 	useState,
 	type PointerEvent,
 } from "react";
-import { Activity } from "lucide-react";
+import { Activity, ChevronDown } from "lucide-react";
 import * as echarts from "echarts/core";
 import { LineChart, ScatterChart } from "echarts/charts";
 import {
@@ -22,7 +22,12 @@ import {
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsCoreOption } from "echarts/core";
-import type { QueryResult, TraceDef } from "../types/telemetry";
+import type {
+	FontSizePreset,
+	QueryResult,
+	ThemeMode,
+	TraceDef,
+} from "../types/telemetry";
 import { SignalDropdown } from "./SignalDropdown";
 import {
 	TimeSliceBar,
@@ -59,17 +64,21 @@ interface StackedTracesProps {
 	accentColor: string;
 	queryResult: QueryResult | null;
 	sliceWindow: SliceWindow;
+	theme?: ThemeMode;
+	fontSize?: FontSizePreset;
+	isOpen: boolean;
+	onToggleOpen: () => void;
 	onChangeSlice: (next: SliceWindow) => void;
 	onHoverIndex: (index: number | null) => void;
 	isLoading?: boolean;
 }
 
-const GRID_LEFT_PX = 60;
-const GRID_RIGHT_PX = 18;
-const TOP_MARGIN_PX = 26;
-const BOTTOM_MARGIN_PX = 42;
-const GAP_PX = 28;
-const MIN_TRACE_HEIGHT_PX = 76;
+const GRID_LEFT_PX = 56;
+const GRID_RIGHT_PX = 16;
+const TOP_MARGIN_PX = 20;
+const BOTTOM_MARGIN_PX = 36;
+const GAP_PX = 22;
+const MIN_TRACE_HEIGHT_PX = 48;
 
 function findNearestIndex(
 	xArr: ArrayLike<number | string>,
@@ -111,6 +120,10 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			accentColor,
 			queryResult,
 			sliceWindow,
+			theme = "dark",
+			fontSize = "md",
+			isOpen,
+			onToggleOpen,
 			onChangeSlice,
 			onHoverIndex,
 			isLoading = false,
@@ -203,6 +216,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 
 		// Measure scroll wrapper height
 		useEffect(() => {
+			if (!isOpen) return;
 			const wrap = scrollWrapRef.current;
 			if (!wrap) return;
 			const observer = new ResizeObserver((entries) => {
@@ -212,10 +226,11 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			});
 			observer.observe(wrap);
 			return () => observer.disconnect();
-		}, []);
+		}, [isOpen]);
 
-		// Initialize single ECharts canvas instance once per xColumn
+		// Initialize single ECharts canvas instance once per xColumn/open lifecycle
 		useEffect(() => {
+			if (!isOpen) return;
 			const host = chartHostRef.current;
 			if (!host) return;
 
@@ -298,10 +313,11 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				chart.dispose();
 				chartRef.current = null;
 			};
-		}, [xColumn]);
+		}, [xColumn, isOpen]);
 
 		// Sync external sliceWindow changes into ECharts via dispatchAction
 		useEffect(() => {
+			if (!isOpen) return;
 			const chart = chartRef.current;
 			if (!chart) return;
 			const prev = lastSyncedSliceRef.current;
@@ -318,7 +334,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				start: sliceWindow.startPct,
 				end: sliceWindow.endPct,
 			});
-		}, [sliceWindow]);
+		}, [sliceWindow, isOpen]);
 
 		// Imperative external hover crosshair when hovering SpatialCanvas
 		useImperativeHandle(
@@ -382,6 +398,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 
 		// Update ECharts multi-grid option with pixel-exact spacing
 		useEffect(() => {
+			if (!isOpen) return;
 			const chart = chartRef.current;
 			if (!chart) return;
 
@@ -419,10 +436,30 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			const titles: Record<string, unknown>[] = [];
 			const series: Record<string, unknown>[] = [];
 
+			const isDark = theme === "dark";
+			const fontScale =
+				fontSize === "sm" ? 0.9 : fontSize === "lg" ? 1.12 : 1;
+			const titleColor = isDark ? "#cbd5e1" : "#1e293b";
+			const axisLineColor = isDark
+				? "rgba(51,65,85,0.65)"
+				: "rgba(148,163,184,0.75)";
+			const axisTickColor = isDark
+				? "rgba(71,85,105,0.65)"
+				: "rgba(100,116,139,0.7)";
+			const axisLabelColor = isDark ? "#94a3b8" : "#475569";
+			const yLabelColor = isDark ? "#64748b" : "#475569";
+			const splitLineColor = isDark
+				? "rgba(30,41,59,0.55)"
+				: "rgba(203,213,225,0.65)";
+
+			const resolveTraceColor = (hex: string) =>
+				!isDark && hex.toLowerCase() === "#cbd5e1" ? "#475569" : hex;
+
 			for (let i = 0; i < count; i++) {
 				const trace = activeTraces[i];
+				const lineColor = resolveTraceColor(trace.color);
 				const gridTop = TOP_MARGIN_PX + i * (eachH + GAP_PX);
-				const titleTop = Math.max(4, gridTop - 19);
+				const titleTop = Math.max(2, gridTop - 16);
 				const isLast = i === count - 1;
 
 				grids.push({
@@ -439,13 +476,13 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					textStyle: {
 						rich: {
 							dot: {
-								color: trace.color,
-								fontSize: 9,
-								padding: [0, 4, 0, 0],
+								color: lineColor,
+								fontSize: Math.round(8.5 * fontScale),
+								padding: [0, 3, 0, 0],
 							},
 							name: {
-								color: "#cbd5e1",
-								fontSize: 11,
+								color: titleColor,
+								fontSize: Math.round(10.5 * fontScale),
 								fontWeight: 500,
 								fontFamily: "ui-sans-serif, system-ui, sans-serif",
 							},
@@ -458,28 +495,28 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					gridIndex: i,
 					min: "dataMin",
 					max: "dataMax",
-					axisLine: { lineStyle: { color: "rgba(51,65,85,0.65)" } },
+					axisLine: { lineStyle: { color: axisLineColor } },
 					axisTick: {
 						show: isLast,
-						lineStyle: { color: "rgba(71,85,105,0.65)" },
+						lineStyle: { color: axisTickColor },
 					},
 					axisLabel: {
 						show: isLast,
-						color: "#94a3b8",
-						fontSize: 10,
+						color: axisLabelColor,
+						fontSize: Math.round(9.5 * fontScale),
 						fontFamily: "ui-monospace, monospace",
 						formatter: (v: number) => `${Math.round(v)}`,
 					},
 					splitLine: {
 						show: true,
-						lineStyle: { color: "rgba(30,41,59,0.55)", width: 1 },
+						lineStyle: { color: splitLineColor, width: 1 },
 					},
 					name: isLast ? `${xLabel} (${xUnit})` : undefined,
 					nameLocation: "middle",
-					nameGap: 22,
+					nameGap: 18,
 					nameTextStyle: {
-						color: "#94a3b8",
-						fontSize: 10,
+						color: axisLabelColor,
+						fontSize: Math.round(9.5 * fontScale),
 						fontFamily: "ui-monospace, monospace",
 					},
 				});
@@ -490,17 +527,17 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					scale: true,
 					min: trace.yMin,
 					max: trace.yMax,
-					splitNumber: eachH < 75 ? 2 : 3,
+					splitNumber: eachH < 64 ? 2 : 3,
 					axisLine: { show: false },
 					axisTick: { show: false },
 					axisLabel: {
-						color: "#64748b",
-						fontSize: 10,
+						color: yLabelColor,
+						fontSize: Math.round(9.5 * fontScale),
 						fontFamily: "ui-monospace, monospace",
 					},
 					splitLine: {
 						show: true,
-						lineStyle: { color: "rgba(30,41,59,0.55)", width: 1 },
+						lineStyle: { color: splitLineColor, width: 1 },
 					},
 				});
 
@@ -513,16 +550,16 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					sampling: queryResult.rowCount > 5000 ? "lttb" : undefined,
 					animation: false,
 					lineStyle: {
-						color: trace.color,
+						color: lineColor,
 						width: 1.5,
 					},
 					itemStyle: {
-						color: trace.color,
+						color: lineColor,
 					},
 					areaStyle: trace.areaFill
 						? {
-								color: trace.color,
-								opacity: 0.08,
+								color: lineColor,
+								opacity: isDark ? 0.08 : 0.12,
 							}
 						: undefined,
 					encode: {
@@ -610,7 +647,9 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				axisPointer: {
 					link: [{ xAxisIndex: "all" }],
 					lineStyle: {
-						color: "rgba(226,232,240,0.45)",
+						color: isDark
+							? "rgba(226,232,240,0.45)"
+							: "rgba(15,23,42,0.4)",
 						width: 1,
 						type: "dashed",
 					},
@@ -618,13 +657,17 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				tooltip: {
 					trigger: "axis",
 					axisPointer: { type: "line" },
-					backgroundColor: "rgba(2, 6, 23, 0.94)",
-					borderColor: "rgba(51, 65, 85, 0.85)",
+					backgroundColor: isDark
+						? "rgba(2, 6, 23, 0.94)"
+						: "rgba(255, 255, 255, 0.96)",
+					borderColor: isDark
+						? "rgba(51, 65, 85, 0.85)"
+						: "rgba(203, 213, 225, 0.95)",
 					borderWidth: 1,
 					padding: [8, 10],
 					textStyle: {
-						color: "#e2e8f0",
-						fontSize: 11,
+						color: isDark ? "#e2e8f0" : "#0f172a",
+						fontSize: Math.round(11 * fontScale),
 						fontFamily: "ui-monospace, monospace",
 					},
 					formatter: (params: unknown) => {
@@ -640,8 +683,10 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 						const xDisplay = Number.isFinite(Number(xVal))
 							? `${Number(xVal).toFixed(1)} ${xUnit}`
 							: "";
+						const headerColor = isDark ? "#94a3b8" : "#64748b";
+						const valColor = isDark ? "#f8fafc" : "#0f172a";
 						const lines = [
-							`<div style="color:#94a3b8;margin-bottom:4px;font-size:10px;">${xLabel}: ${xDisplay}</div>`,
+							`<div style="color:${headerColor};margin-bottom:4px;font-size:10px;">${xLabel}: ${xDisplay}</div>`,
 						];
 						const seen = new Set<string>();
 						for (const item of list) {
@@ -656,12 +701,15 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 							const valText = Number.isFinite(num)
 								? `${num.toFixed(2)}${traceDef?.unit ? ` ${traceDef.unit}` : ""}`
 								: "—";
+							const dotColor = traceDef
+								? resolveTraceColor(traceDef.color)
+								: "#cbd5e1";
 							lines.push(
 								`<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">` +
 									`<span style="display:inline-flex;align-items:center;gap:6px;">` +
-									`<span style="width:6px;height:6px;border-radius:9999px;background:${traceDef?.color ?? "#cbd5e1"};"></span>` +
+									`<span style="width:6px;height:6px;border-radius:9999px;background:${dotColor};"></span>` +
 									`${sName}</span>` +
-									`<span style="color:#f8fafc;">${valText}</span></div>`,
+									`<span style="color:${valColor};">${valText}</span></div>`,
 							);
 						}
 						return lines.join("");
@@ -679,6 +727,9 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			xUnit,
 			canvasHeight,
 			interactionMode,
+			theme,
+			fontSize,
+			isOpen,
 		]);
 
 		// Box-Zoom selection handlers on the chart surface
@@ -786,63 +837,72 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 		);
 
 		return (
-			<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden">
-				{/* Section Header */}
-				<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/60 px-4 py-2.5 flex flex-col gap-1.5">
-					<div className="flex items-center justify-between gap-2">
-						<div className="flex items-center gap-2.5 min-w-0">
-							<div
-								className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
-								style={{
-									borderColor: `${accentColor}35`,
-									backgroundColor: `${accentColor}12`,
-									color: accentColor,
-								}}
-							>
-								<Activity className="h-3.5 w-3.5" />
-							</div>
-							<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-								<span
-									className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-									style={{ color: accentColor }}
-								>
-									Time Series View
-								</span>
-								<h2
-									id="traces-section-title"
-									className="text-xs sm:text-sm font-semibold text-slate-100 truncate"
-								>
-									Synchronized Telemetry Channels
-								</h2>
-							</div>
-						</div>
-
-						<div className="flex items-center gap-2 shrink-0">
-							<SignalDropdown
-								traces={traces}
-								selectedColumns={selectedColumns}
-								availableColumns={availableColumns}
-								accentColor={accentColor}
-								onToggleColumn={onToggleColumn}
-								onSelectDefaults={onSelectDefaults}
-								onSelectAll={onSelectAll}
-							/>
-
-							<span className="hidden sm:inline-flex rounded-md border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-[11px] font-mono tabular-nums text-slate-300">
-								{queryResult
-									? `${queryResult.rowCount.toLocaleString()} samples`
-									: "—"}
-							</span>
-						</div>
+			<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45">
+				{/* Condensed Section Header */}
+				<div
+					className={`shrink-0 bg-slate-900/60 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 ${
+						isOpen ? "rounded-t-xl border-b border-slate-800/80" : "rounded-xl"
+					}`}
+				>
+					<div className="flex items-center gap-2 min-w-0 flex-1 basis-40 overflow-hidden">
+						<Activity
+							className="h-3.5 w-3.5 shrink-0"
+							style={{ color: accentColor }}
+						/>
+						<span
+							className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
+							style={{ color: accentColor }}
+						>
+							Time Series
+						</span>
+						<h2
+							id="traces-section-title"
+							className="text-xs font-semibold text-slate-100 truncate"
+						>
+							Telemetry Channels
+						</h2>
 					</div>
 
-					<p className="pl-9.5 text-[11px] text-slate-400 truncate">
-						Aligned along {xLabel} ({xUnit}) — select signals, slice range, or
-						drag to zoom & pan
-					</p>
+					<div className="flex items-center gap-1.5 shrink-0">
+						{isOpen && (
+							<>
+								<span className="hidden lg:inline-flex rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-400">
+									{queryResult ? `${queryResult.rowCount.toLocaleString()} pts` : "—"}
+								</span>
+								<SignalDropdown
+									traces={traces}
+									selectedColumns={selectedColumns}
+									availableColumns={availableColumns}
+									accentColor={accentColor}
+									onToggleColumn={onToggleColumn}
+									onSelectDefaults={onSelectDefaults}
+									onSelectAll={onSelectAll}
+								/>
+							</>
+						)}
+
+						<button
+							type="button"
+							onClick={onToggleOpen}
+							aria-expanded={isOpen}
+							aria-label={
+								isOpen ? "Collapse time series view" : "Expand time series view"
+							}
+							className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+						>
+							<span>{isOpen ? "Hide" : "Show"}</span>
+							<ChevronDown
+								className={`h-3 w-3 transition-transform duration-150 ${
+									isOpen ? "rotate-180" : ""
+								}`}
+							/>
+						</button>
+					</div>
 				</div>
 
-				{/* Time Slice, Pan & Zoom Bar */}
+				{isOpen && (
+					<>
+						{/* Time Slice, Pan & Zoom Bar */}
 				<TimeSliceBar
 					xLabel={xLabel}
 					xUnit={xUnit}
@@ -859,7 +919,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				{/* Scrollable Charts Host */}
 				<div
 					ref={scrollWrapRef}
-					className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-slate-950/40"
+					className="relative flex-1 min-h-0 rounded-b-xl overflow-y-auto overflow-x-hidden bg-slate-950/40"
 				>
 					<div
 						style={{ height: canvasHeight > 0 ? `${canvasHeight}px` : "100%" }}
@@ -871,6 +931,13 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 							onPointerMove={handleChartPointerMove}
 							onPointerUp={handleChartPointerUp}
 							onPointerCancel={handleChartPointerUp}
+							onDoubleClick={() => {
+								boxDragRef.current = null;
+								if (boxSelectRef.current) {
+									boxSelectRef.current.style.opacity = "0";
+								}
+								onChangeSlice({ startPct: 0, endPct: 100 });
+							}}
 							className={`h-full w-full ${
 								interactionMode === "pan"
 									? "cursor-grab active:cursor-grabbing"
@@ -925,6 +992,8 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 						</div>
 					)}
 				</div>
+					</>
+				)}
 			</div>
 		);
 	},
