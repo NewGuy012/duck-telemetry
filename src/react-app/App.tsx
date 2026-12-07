@@ -95,29 +95,18 @@ function createInitialSignalSelection(): Record<DomainId, string[]> {
 
 function getColumnWrapperClass(
 	hasOpenPanel: boolean,
-	bothOpen: boolean,
 	isTwoCol: boolean,
 	isControlsOpen: boolean,
 ): string {
 	if (!hasOpenPanel) return "shrink-0 flex flex-col gap-3 min-w-0";
 	if (isTwoCol) {
-		if (bothOpen) {
-			return isControlsOpen
-				? "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[max(560px,calc(100vh-10.5rem))]"
-				: "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[max(560px,calc(100vh-7.75rem))]";
-		}
 		return isControlsOpen
-			? "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[calc(100vh-10.5rem)]"
-			: "flex flex-col gap-3 min-w-0 md:h-full md:min-h-[calc(100vh-7.75rem)]";
-	}
-	if (bothOpen) {
-		return isControlsOpen
-			? "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[max(560px,calc(100vh-13rem))]"
-			: "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[max(560px,calc(100vh-10.25rem))]";
+			? "flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-10.5rem))]"
+			: "flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-7.75rem))]";
 	}
 	return isControlsOpen
-		? "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[calc(100vh-13rem)]"
-		: "flex-1 flex flex-col gap-3 min-w-0 md:min-h-[calc(100vh-10.25rem)]";
+		? "flex-1 md:flex-none flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-16.75rem))]"
+		: "flex-1 md:flex-none flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-14rem))]";
 }
 
 function getTopSectionClass(isOpen: boolean, partnerOpen: boolean): string {
@@ -343,13 +332,11 @@ export default function App() {
 
 	const leftColClass = getColumnWrapperClass(
 		hasLeftOpen,
-		isSpatialOpen && isAnalysisOpen,
 		isTwoCol,
 		isControlsOpen,
 	);
 	const rightColClass = getColumnWrapperClass(
 		hasRightOpen,
-		isTracesOpen && isSqlOpen,
 		isTwoCol,
 		isControlsOpen,
 	);
