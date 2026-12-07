@@ -94,7 +94,6 @@ function createInitialSignalSelection(): Record<DomainId, string[]> {
 
 function getColumnWrapperClass(
 	hasOpenPanel: boolean,
-	bothOpen: boolean,
 	isTwoCol: boolean,
 	isControlsOpen: boolean,
 ): string {
@@ -104,13 +103,10 @@ function getColumnWrapperClass(
 			? "10.5rem"
 			: "7.75rem"
 		: isControlsOpen
-			? "13rem"
-			: "10.25rem";
-	const minHeight = bothOpen
-		? `md:min-h-[max(560px,calc(100vh-${offset}))]`
-		: `md:min-h-[calc(100vh-${offset})]`;
-	const sizeClass = isTwoCol ? "md:h-full" : "flex-1";
-	return `${sizeClass} flex flex-col gap-3 min-w-0 ${minHeight}`;
+			? "16.75rem"
+			: "14rem";
+	const prefix = isTwoCol ? "" : "flex-1 md:flex-none ";
+	return `${prefix}flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-${offset}))]`;
 }
 
 function getSectionClass(
@@ -372,7 +368,6 @@ export default function App() {
 					<div
 						className={getColumnWrapperClass(
 							hasLeftOpen,
-							panels.spatial && panels.analysis,
 							isTwoCol,
 							panels.controls,
 						)}
@@ -424,7 +419,6 @@ export default function App() {
 					<div
 						className={getColumnWrapperClass(
 							hasRightOpen,
-							panels.traces && panels.sql,
 							isTwoCol,
 							panels.controls,
 						)}
