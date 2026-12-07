@@ -46,6 +46,25 @@ describe("UI Components & Canvas Helpers", () => {
 			}),
 		);
 		expect(controlHtml).toContain("50,000-row hilly drive cycle");
+		expect(controlHtml).toContain("grid grid-cols-1 sm:grid-cols-2");
+
+		const collapsedControlHtml = renderToStaticMarkup(
+			createElement(ControlBar, {
+				subtitle: "50,000-row hilly drive cycle",
+				accentColor: "#34d399",
+				controls: [
+					{ id: "bucketSeconds", label: "Downsample", min: 1, max: 30, step: 1, defaultValue: 5, unit: "s" },
+				],
+				values: { bucketSeconds: 5 },
+				isOpen: false,
+				onToggleOpen: noop,
+				onChange: noop,
+				onReset: noop,
+			}),
+		);
+		expect(collapsedControlHtml).toContain("Show");
+		expect(collapsedControlHtml).toContain("flex-nowrap items-center justify-between");
+		expect(collapsedControlHtml).toContain("hidden xl:flex items-center");
 
 		const playbackHtml = renderToStaticMarkup(
 			createElement(PlaybackBar, {

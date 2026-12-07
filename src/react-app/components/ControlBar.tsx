@@ -48,17 +48,18 @@ export function ControlBar({
 			onToggleOpen={onToggleOpen}
 			toggleLabel="query parameters"
 			clickableHeader
+			inlineHeader
 			className="shrink-0"
 			style={{ "--slider-accent": accentColor } as CSSProperties}
 			headerExtra={
 				!isOpen && (
-					<div className="hidden sm:flex flex-wrap items-center gap-1.5 ml-1">
+					<div className="hidden xl:flex items-center gap-1.5 ml-1">
 						{controls.map((ctrl) => {
 							const val = values[ctrl.id] ?? ctrl.defaultValue;
 							return (
 								<span
 									key={ctrl.id}
-									className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300"
+									className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300 whitespace-nowrap"
 								>
 									<span className="text-slate-500">{ctrl.label}:</span>
 									<span className="text-slate-100">
@@ -77,7 +78,7 @@ export function ControlBar({
 						onClick={onReset}
 						disabled={disabled}
 						title="Reset controls to cartridge defaults"
-						className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+						className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
 					>
 						<RotateCcw className="h-2.5 w-2.5" />
 						<span>Reset</span>
@@ -85,26 +86,26 @@ export function ControlBar({
 				)
 			}
 		>
-			<div className="bg-slate-950/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+			<div className="bg-slate-950/40 px-3.5 py-2 flex flex-col gap-2">
 				<p className="text-[11px] text-slate-400 leading-snug min-w-0">
 					{subtitle}
 				</p>
 
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
 					{controls.map((ctrl) => {
 						const val = values[ctrl.id] ?? ctrl.defaultValue;
 						const displayValue = formatControlValue(ctrl, val);
 						return (
 							<label
 								key={ctrl.id}
-								className="flex items-center gap-2.5 rounded-md border border-slate-800/90 bg-slate-900/60 px-2.5 py-1 text-[11px] select-none"
+								className="flex items-center gap-2.5 rounded-md border border-slate-800/90 bg-slate-900/60 px-2.5 py-1 text-[11px] select-none min-w-0"
 							>
-								<span className="text-slate-300 font-medium whitespace-nowrap">
+								<span className="text-slate-300 font-medium whitespace-nowrap shrink-0 sm:min-w-[6.25rem]">
 									{ctrl.label}
 								</span>
 								<input
 									type="range"
-									className="telemetry-slider w-24"
+									className="telemetry-slider flex-1 min-w-12"
 									min={ctrl.min}
 									max={ctrl.max}
 									step={ctrl.step}
@@ -114,7 +115,7 @@ export function ControlBar({
 									aria-valuetext={displayValue}
 									onChange={(e) => onChange(ctrl.id, Number(e.target.value))}
 								/>
-								<span className="min-w-[3.25rem] rounded border border-slate-800 bg-slate-950 px-1.5 py-0.25 text-center font-mono text-[10px] tabular-nums text-slate-100">
+								<span className="min-w-[5rem] shrink-0 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.25 text-center font-mono text-[10px] tabular-nums text-slate-100">
 									{displayValue}
 								</span>
 							</label>

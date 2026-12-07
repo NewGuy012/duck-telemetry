@@ -15,6 +15,7 @@ interface CollapsiblePanelProps {
 	headerExtra?: ReactNode;
 	actions?: ReactNode;
 	clickableHeader?: boolean;
+	inlineHeader?: boolean;
 	overflowVisible?: boolean;
 	className?: string;
 	style?: CSSProperties;
@@ -35,12 +36,17 @@ export function CollapsiblePanel({
 	headerExtra,
 	actions,
 	clickableHeader = false,
+	inlineHeader = false,
 	overflowVisible = false,
 	className = "flex-1 min-h-0 flex flex-col",
 	style,
 	children,
 }: CollapsiblePanelProps) {
 	const Tag = as;
+	const headerWrapClass = inlineHeader ? "flex-nowrap" : "flex-wrap";
+	const headerLeftClass = `flex ${
+		inlineHeader ? "flex-wrap sm:flex-nowrap flex-1" : "flex-wrap flex-auto"
+	} items-center gap-x-2 min-w-0`;
 	const headingContent = (
 		<>
 			<span className="inline-flex items-center gap-1.5 shrink-0">
@@ -74,7 +80,7 @@ export function CollapsiblePanel({
 		>
 			<div
 				title={headerTitleAttr}
-				className={`shrink-0 bg-slate-900/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 select-none ${
+				className={`shrink-0 bg-slate-900/60 px-3.5 py-2 flex ${headerWrapClass} items-center justify-between gap-x-3 gap-y-1.5 select-none ${
 					isOpen ? "border-b border-slate-800/80" : ""
 				} ${overflowVisible ? (isOpen ? "rounded-t-xl" : "rounded-xl") : ""}`}
 			>
@@ -83,17 +89,19 @@ export function CollapsiblePanel({
 						type="button"
 						onClick={onToggleOpen}
 						aria-expanded={isOpen}
-						className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-auto text-left cursor-pointer group"
+						className={`${headerLeftClass} gap-y-1 text-left cursor-pointer group`}
 					>
 						{headingContent}
 					</button>
 				) : (
-					<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 flex-auto">
+					<div className={`${headerLeftClass} gap-y-0.5`}>
 						{headingContent}
 					</div>
 				)}
 
-				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
+				<div
+					className={`ml-auto flex ${headerWrapClass} items-center justify-end gap-1.5 shrink-0 max-w-full`}
+				>
 					{actions}
 					<button
 						type="button"
