@@ -72,7 +72,7 @@ export function CollapsiblePanel({
 		>
 			<div
 				title={headerTitleAttr}
-				className={`shrink-0 bg-slate-900/60 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none ${
+				className={`shrink-0 bg-slate-900/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 select-none ${
 					isOpen ? "border-b border-slate-800/80" : ""
 				} ${overflowVisible ? (isOpen ? "rounded-t-xl" : "rounded-xl") : ""}`}
 			>

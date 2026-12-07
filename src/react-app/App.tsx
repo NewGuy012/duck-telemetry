@@ -95,12 +95,12 @@ function createInitialSignalSelection(): Record<DomainId, string[]> {
 // Keep full Tailwind utility strings intact so static scanning emits each breakpoint height rule.
 const COLUMN_HEIGHT_CLASSES = {
 	twoCol: {
-		controlsOpen: "md:h-[max(560px,calc(100vh-10.5rem))]",
-		controlsClosed: "md:h-[max(560px,calc(100vh-7.75rem))]",
+		controlsOpen: "md:h-[max(960px,calc(100vh-10.5rem))]",
+		controlsClosed: "md:h-[max(960px,calc(100vh-7.75rem))]",
 	},
 	singleCol: {
-		controlsOpen: "flex-1 md:flex-none md:h-[max(560px,calc(100vh-16.75rem))]",
-		controlsClosed: "flex-1 md:flex-none md:h-[max(560px,calc(100vh-14rem))]",
+		controlsOpen: "flex-1 md:flex-none md:h-[max(960px,calc(100vh-16.75rem))]",
+		controlsClosed: "flex-1 md:flex-none md:h-[max(960px,calc(100vh-14rem))]",
 	},
 } as const;
 
@@ -109,10 +109,10 @@ function getColumnWrapperClass(
 	isTwoCol: boolean,
 	isControlsOpen: boolean,
 ): string {
-	if (!hasOpenPanel) return "shrink-0 flex flex-col gap-3 min-w-0";
+	if (!hasOpenPanel) return "shrink-0 flex flex-col gap-4 min-w-0";
 	const colMode = isTwoCol ? "twoCol" : "singleCol";
 	const ctrlMode = isControlsOpen ? "controlsOpen" : "controlsClosed";
-	return `flex flex-col gap-3 min-w-0 ${COLUMN_HEIGHT_CLASSES[colMode][ctrlMode]}`;
+	return `flex flex-col gap-4 min-w-0 ${COLUMN_HEIGHT_CLASSES[colMode][ctrlMode]}`;
 }
 
 function getSectionClass(
@@ -123,12 +123,12 @@ function getSectionClass(
 	if (!isOpen) return "shrink-0 flex flex-col min-w-0";
 	if (slot === "top") {
 		return partnerOpen
-			? "flex flex-col h-[390px] sm:h-[420px] md:h-auto md:flex-[3] md:min-h-[340px] min-w-0"
-			: "flex-1 flex flex-col h-[460px] md:h-auto md:min-h-[420px] min-w-0";
+			? "flex flex-col h-[460px] sm:h-[500px] md:h-auto md:flex-[3] md:min-h-[540px] min-w-0"
+			: "flex-1 flex flex-col h-[520px] md:h-auto md:min-h-[580px] min-w-0";
 	}
 	return partnerOpen
-		? "flex flex-col h-[240px] md:h-auto md:flex-[2] md:min-h-[208px] min-w-0"
-		: "flex-1 flex flex-col min-h-[340px] md:h-auto min-w-0";
+		? "flex flex-col h-[320px] sm:h-[340px] md:h-auto md:flex-[2] md:min-h-[360px] min-w-0"
+		: "flex-1 flex flex-col min-h-[380px] md:h-auto md:min-h-[420px] min-w-0";
 }
 
 export default function App() {
@@ -342,7 +342,7 @@ export default function App() {
 				onOpenSettings={() => setModalTab("settings")}
 			/>
 
-			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-3.5 flex flex-col gap-3">
+			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-4 pb-6 flex flex-col gap-3.5 sm:gap-4">
 				<ControlBar
 					subtitle={activeCartridge.subtitle}
 					accentColor={displayAccentColor}
@@ -367,8 +367,8 @@ export default function App() {
 				<main
 					className={
 						isTwoCol
-							? "flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3 items-stretch"
-							: "flex-1 flex flex-col gap-3"
+							? "flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 items-stretch"
+							: "flex-1 flex flex-col gap-4"
 					}
 				>
 					<div

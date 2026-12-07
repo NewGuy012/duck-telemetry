@@ -197,7 +197,7 @@ export function GlassCockpit({
 			}
 		>
 			<div className="flex-1 min-h-0 flex flex-col bg-slate-950/40">
-				<div className="h-8.5 shrink-0 border-b border-slate-800/80 px-3.5 flex flex-wrap items-center justify-between gap-2">
+				<div className="min-h-9 py-1 shrink-0 border-b border-slate-800/80 px-3.5 flex flex-wrap items-center justify-between gap-2">
 					<div className="flex items-center gap-1" role="tablist">
 						{TABS.map((tab) => (
 							<button
@@ -292,7 +292,7 @@ export function GlassCockpit({
 					</div>
 				)}
 
-				<div className="flex-1 min-h-0 overflow-auto p-2.5">
+				<div className="flex-1 min-h-0 overflow-auto p-3">
 					{activeTab === "sql" ? (
 						isEditing ? (
 							<textarea

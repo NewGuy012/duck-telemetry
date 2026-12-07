@@ -981,7 +981,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					)
 				}
 			>
-				<div className="shrink-0 border-b border-slate-800/70 bg-slate-900/35 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none">
+				<div className="shrink-0 border-b border-slate-800/70 bg-slate-900/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 select-none">
 					<div className="flex flex-wrap items-center gap-1.5">
 						<div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950/90 overflow-hidden">
 							<button
@@ -1094,7 +1094,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				</div>
 
 				{queryResult && queryResult.rowCount > 0 && (
-					<div className="shrink-0 border-t border-slate-800/70 bg-slate-900/35 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none">
+					<div className="shrink-0 border-t border-slate-800/70 bg-slate-900/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 select-none">
 						{activeColorOption ? (
 							<div className="flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-300">
 								<span className="text-slate-400">{activeColorOption.label}:</span>

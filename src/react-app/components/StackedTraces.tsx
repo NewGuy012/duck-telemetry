@@ -76,10 +76,10 @@ interface LayoutMetrics {
 
 const GRID_LEFT_PX = 56;
 const GRID_RIGHT_PX = 16;
-const TOP_MARGIN_PX = 20;
-const BOTTOM_MARGIN_PX = 36;
-const GAP_PX = 22;
-const MIN_TRACE_HEIGHT_PX = 48;
+const TOP_MARGIN_PX = 24;
+const BOTTOM_MARGIN_PX = 40;
+const GAP_PX = 26;
+const MIN_TRACE_HEIGHT_PX = 68;
 
 function lowerBound(arr: TelemetryColumn, target: number, n: number): number {
 	let lo = 0;

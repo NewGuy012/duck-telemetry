@@ -205,7 +205,7 @@ export function TimeSliceBar({
 	);
 
 	return (
-		<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/35 px-3.5 py-1.5 flex items-center gap-2 select-none">
+		<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/35 px-3.5 py-2 flex items-center gap-2 select-none">
 			{renderBoundInput("start", startVal)}
 
 			<div

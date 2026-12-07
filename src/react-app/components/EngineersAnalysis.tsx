@@ -111,7 +111,7 @@ export function EngineersAnalysis({
 				</>
 			}
 		>
-			<div className="flex-1 min-h-0 overflow-y-auto bg-slate-950/40 p-2.5 flex flex-col gap-2">
+			<div className="flex-1 min-h-0 overflow-y-auto bg-slate-950/40 p-3 flex flex-col gap-2.5">
 				{isLoading && insights.length === 0 ? (
 					<div className="flex-1 flex items-center justify-center py-6">
 						<span className="text-xs font-mono text-slate-400">
@@ -155,7 +155,7 @@ export function EngineersAnalysis({
 											}
 										: undefined
 								}
-								className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer flex flex-col gap-1.5 ${
+								className={`w-full text-left rounded-lg border p-3 transition-colors cursor-pointer flex flex-col gap-2 ${
 									isActive
 										? "shadow-xs"
 										: "border-slate-800/90 bg-slate-900/55 hover:border-slate-700 hover:bg-slate-900/85"
@@ -193,7 +193,7 @@ export function EngineersAnalysis({
 									</div>
 								</div>
 
-								<div className="text-[11px] leading-snug text-slate-400 space-y-0.5">
+								<div className="text-[11px] leading-relaxed text-slate-400 space-y-1">
 									<p>
 										<span className="font-semibold text-slate-300">Issue: </span>
 										{item.issue}
