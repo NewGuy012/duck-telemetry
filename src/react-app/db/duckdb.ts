@@ -19,7 +19,7 @@ const TRUSTED_CDN_PREFIX =
 const QUERY_TIMEOUT_MS = 15_000;
 
 interface ArrowVectorLike {
-	typeId: number;
+	type: { typeId: number };
 	nullCount: number;
 	get(index: number): unknown;
 	toArray(): ArrayLike<unknown>;
@@ -139,7 +139,7 @@ async function queryWithTimeout<T>(
 }
 
 function extractColumn(vector: ArrowVectorLike, rowCount: number): TelemetryColumn {
-	const { typeId } = vector;
+	const typeId = vector.type?.typeId;
 
 	if (typeId === ARROW_BOOL) {
 		const out = new Float64Array(rowCount);
