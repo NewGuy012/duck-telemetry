@@ -1,0 +1,190 @@
+/// <reference types="bun" />
+import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { AlertReport } from "../../types/telemetry";
+import { FULL_SLICE } from "../../utils/slice";
+import { AlertsModal } from "../AlertsModal";
+import { CollapsiblePanel } from "../CollapsiblePanel";
+import { ControlBar } from "../ControlBar";
+import { EngineersAnalysis } from "../EngineersAnalysis";
+import { Activity } from "../icons";
+import { PlaybackBar } from "../PlaybackBar";
+import { findNearestXIndex, isMonotonicAscending } from "../uiHelpers";
+
+const noop = () => {};
+
+describe("UI Components & Canvas Helpers", () => {
+	test("renders panel headers, controls, and playback bar cleanly", () => {
+		const panelHtml = renderToStaticMarkup(
+			createElement(CollapsiblePanel, {
+				titleId: "t",
+				eyebrow: "Time Series",
+				title: "Telemetry Channels",
+				icon: Activity,
+				accentColor: "#34d399",
+				isOpen: true,
+				onToggleOpen: noop,
+				toggleLabel: "time series",
+			}),
+		);
+		expect(panelHtml).toContain("Telemetry Channels");
+		expect(panelHtml).not.toMatch(/<h2[^>]*class="[^"]*truncate/);
+
+		const controlHtml = renderToStaticMarkup(
+			createElement(ControlBar, {
+				subtitle: "50,000-row hilly drive cycle",
+				accentColor: "#34d399",
+				controls: [
+					{ id: "bucketSeconds", label: "Downsample", min: 1, max: 30, step: 1, defaultValue: 5, unit: "s" },
+				],
+				values: { bucketSeconds: 5 },
+				isOpen: true,
+				onToggleOpen: noop,
+				onChange: noop,
+				onReset: noop,
+			}),
+		);
+		expect(controlHtml).toContain("50,000-row hilly drive cycle");
+
+		const playbackHtml = renderToStaticMarkup(
+			createElement(PlaybackBar, {
+				timeline: {
+					startIdx: 0,
+					endIdx: 4,
+					timesSec: new Float64Array([0, 10, 20, 30, 45]),
+					totalDurationSec: 45,
+				},
+				queryResult: null,
+				xColumn: "bucket_s",
+				xUnit: "s",
+				accentColor: "#34d399",
+				isPlaying: false,
+				hasActiveCursor: false,
+				speed: 1,
+				loop: false,
+				isSliced: true,
+				onTogglePlay: noop,
+				onRestart: noop,
+				onStop: noop,
+				onSeekTime: noop,
+				onChangeSpeed: noop,
+				onToggleLoop: noop,
+			}),
+		);
+		expect(playbackHtml).toContain("00:45.0");
+		expect(playbackHtml).toContain('aria-valuenow="0"');
+		expect(playbackHtml).toContain("Slice");
+	});
+
+	test("renders Engineer's Analysis KPIs/scope toggle and AlertsModal states", () => {
+		const analysisHtml = renderToStaticMarkup(
+			createElement(EngineersAnalysis, {
+				analysis: {
+					kpis: [{ id: "k1", label: "Net Energy", value: "+12.4 kWh", tone: "positive" }],
+					insights: [
+						{
+							id: "i1",
+							title: "Thermal Hotspot",
+							severity: "critical",
+							metricBadge: "44.0 °C",
+							startX: 1600,
+							endX: 1950,
+							peakIndex: 10,
+							issue: "Exceeded threshold.",
+							solutions: "Pre-cool loop.",
+						},
+					],
+				},
+				analysisScope: "slice",
+				onChangeScope: noop,
+				queryResult: null,
+				xColumn: "bucket_s",
+				xUnit: "s",
+				accentColor: "#34d399",
+				sliceWindow: { startPct: 20, endPct: 60 },
+				isOpen: true,
+				onToggleOpen: noop,
+				onChangeSlice: noop,
+				onHoverIndex: noop,
+			}),
+		);
+		expect(analysisHtml).toContain("Net Energy");
+		expect(analysisHtml).toContain("Active Slice");
+		expect(analysisHtml).toContain("Thermal Hotspot");
+
+		const emptyAnalysis = renderToStaticMarkup(
+			createElement(EngineersAnalysis, {
+				analysis: { kpis: [], insights: [] },
+				analysisScope: "slice",
+				onChangeScope: noop,
+				queryResult: null,
+				xColumn: "bucket_s",
+				xUnit: "s",
+				accentColor: "#34d399",
+				sliceWindow: FULL_SLICE,
+				isOpen: true,
+				onToggleOpen: noop,
+				onChangeSlice: noop,
+				onHoverIndex: noop,
+			}),
+		);
+		expect(emptyAnalysis).toContain("No points of interest detected");
+
+		const report: AlertReport = {
+			title: "EV Thermal Alerts",
+			ruleSummary: "cell_temp_c >= 42 °C",
+			totalFlaggedPoints: 58,
+			categories: [
+				{ id: "hot", label: "Hot Regen", description: "Charging hot cells.", severity: "warning" },
+			],
+			alerts: [
+				{
+					id: "a1",
+					categoryId: "hot",
+					categoryLabel: "Hot Regen",
+					title: "Hot-Cell Regen",
+					severity: "warning",
+					pointCount: 58,
+					startX: 3580,
+					endX: 3865,
+					focusStartX: 3460,
+					focusEndX: 3985,
+					peakIndex: 750,
+					metricBadge: "44.0 °C",
+					thresholdLabel: ">= 42 °C",
+					telemetryFacts: [{ label: "Buckets", value: "58" }],
+					explanation: "Peaked at 44.0 °C.",
+					cause: "Descent regen.",
+					recommendation: "Taper regen.",
+				},
+			],
+		};
+		const modalHtml = renderToStaticMarkup(
+			createElement(AlertsModal, {
+				report,
+				flagLabel: "thermal alerts",
+				xUnit: "s",
+				accentColor: "#34d399",
+				activeSliceRange: { startVal: 1500, endVal: 4000 },
+				onResetSlice: noop,
+				onFocusAlert: noop,
+				onClose: noop,
+			}),
+		);
+		expect(modalHtml).toContain('role="dialog"');
+		expect(modalHtml).toContain("58 thermal alerts");
+		expect(modalHtml).toContain("Focus on Map &amp; Traces");
+		expect(modalHtml).toContain("Show All");
+	});
+
+	test("handles sorted and unsorted/descending X arrays safely", () => {
+		const asc = [0, 10, 20, 30];
+		expect(isMonotonicAscending(asc, asc.length)).toBe(true);
+		expect(findNearestXIndex(asc, 18, asc.length, true)).toBe(2);
+
+		const desc = [30, 20, 10, 0];
+		expect(isMonotonicAscending(desc, desc.length)).toBe(false);
+		expect(findNearestXIndex(desc, 11, desc.length, false)).toBe(2);
+	});
+});

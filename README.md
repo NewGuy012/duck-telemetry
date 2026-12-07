@@ -20,7 +20,7 @@
 
 ---
 
-**Duck Telemetry** turns your browser into a local analytical engine. Using **DuckDB-Wasm** (`v2.0.1` engine) inside a sandboxed Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, Engineer's Analysis POIs, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database.
+**Duck Telemetry** turns your browser into a local analytical engine. Using **DuckDB-Wasm** (`v2.0.1` engine) inside a sandboxed Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, real-time playback, slice-aware KPIs, categorized alerts, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database and only 3 exact-pinned runtime dependencies (`react`, `react-dom`, `@duckdb/duckdb-wasm`).
 
 <p align="center">
   <img src="docs/screenshot.png" alt="Duck Telemetry Workbench showing PitWall SQL with synchronized spatial circuit projection, stacked time-series traces, Engineer's Analysis points of interest, and live DuckDB-Wasm SQL" width="100%" />
@@ -28,17 +28,17 @@
 
 ## Domains (Swappable Cartridges)
 
-| Cartridge | Dataset | DuckDB Showcase | Controls |
+| Cartridge | Dataset | DuckDB Showcase | Live SQL Controls |
 | :--- | :--- | :--- | :--- |
-| **Motorsport** (*PitWall SQL*) | 10,000-pt closed-loop GP circuit (`lap_a` vs `lap_b`) | `ASOF JOIN` alignment · `LAG()` braking zones · rolling `AVG()` | Brake Threshold, Smoothing |
-| **Aerospace** (*FlightDeck*) | 30,000-row 6-phase flight log | `AVG() OVER` · `STDDEV() OVER` · `CASE` classification | G-Load Limit, EGT Limit |
-| **EV Battery** (*ThermalLab*) | 50,000-row mountain drive cycle | `FLOOR` time bucketing · running `SUM() OVER` energy & regen | Downsample Resolution, Temp Alert |
+| **Motorsport** (*PitWall SQL*) | 10,000-pt closed-loop GP circuit (`lap_a` vs `lap_b`) | `ASOF JOIN` alignment · `LAG()` braking zones · rolling `AVG()` | Brake Threshold, Smoothing, Lat-G Limit, Speed Loss |
+| **Aerospace** (*FlightDeck*) | 30,000-row 6-phase flight log | `AVG() OVER` · `STDDEV() OVER` · `CASE` classification | G-Load Limit, EGT Limit, Turbulence σ, AoA Limit |
+| **EV Battery** (*ThermalLab*) | 50,000-row mountain drive cycle | `FLOOR` time bucketing · running `SUM() OVER` energy & regen | Downsample, Temp Alert, Pack Size, Power Limit |
 
 ## Key Features
 
-- **Hardened In-Browser DuckDB Engine:** Executes analytical SQL inside a Blob Web Worker via jsDelivr Wasm bundles (`duckdb-base.wasm`), with external access & extension auto-loading locked down, 15s query timeout/cancellation, single-statement `EXPLAIN` & read-only Custom SQL validation, and strict CSP/security headers in [`public/_headers`](public/_headers).
-- **Zero-Dependency HiDPI Canvas 2D Charts:** Synchronized dual-layer `<canvas>` Spatial View and multi-channel Stacked Traces using pixel-column min/max envelope decimation, click-to-slice map pins, box-zoom/pan, and a Signal selector dropdown.
-- **Engineer's Analysis & Glass Cockpit:** Actionable domain POIs that jump directly to peak slices, paired with syntax-highlighted SQL, live timing, editable read-only Custom SQL (`Cmd/Ctrl+Enter`), and `EXPLAIN` plans.
+- **Hardened In-Browser DuckDB Engine:** Executes analytical SQL inside a Blob Web Worker via version-pinned jsDelivr Wasm bundles (`duckdb-base.wasm`), with fail-closed `enable_external_access = false`, extension lockdown, 15s query timeout/reset, prototype-safe result maps, single-pass read-only SQL & `EXPLAIN` validation (blocking multi-statements, nested `EXPLAIN`, `EXPLAIN ANALYZE`, dollar-quoted/nested-comment smuggling), and version-pinned CSP/COOP/CORP/HSTS headers in [`public/_headers`](public/_headers).
+- **Zero-Dependency HiDPI Canvas 2D Charts & Icons:** Synchronized dual-layer `<canvas>` Spatial View and multi-channel Stacked Traces using pixel-column min/max envelope decimation, unsorted custom-SQL fallback, click-to-slice map pins, box-zoom/pan, real-time playback transport (`Space` to play/pause, `0.5×–25×`, loop, keyboard scrubber), and lightweight inline SVG icons.
+- **Engineer's Analysis, Alerts & Glass Cockpit:** Slice-aware KPI summary strip, actionable domain POIs, categorized Alert inspection modal with one-click map/trace focus, syntax-highlighted SQL, live timing, editable read-only Custom SQL (`Cmd/Ctrl+Enter`), and `EXPLAIN` plans.
 - **Customizable Workbench:** Collapsible panels, Dark/Light themes, Compact/Default/Large typography scaling, and 5 scientific spatial colormaps persisted in `localStorage`.
 
 ## Quick Start
@@ -58,7 +58,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 ## Commands
 
 ```bash
-bun test          # Run cartridge, SQL safety, color scale, slice, and boundary tests
+bun test          # Run cartridge, SQL/CSP security, playback, and component smoke tests
 bun run lint      # Lint with ESLint
 bun run build     # Typecheck and build client + Cloudflare Worker bundles
 bun run preview   # Preview production Worker + SPA locally
@@ -70,14 +70,14 @@ bun run deploy    # Deploy to Cloudflare Workers
 
 ```text
 public/
-└── _headers          # Native Cloudflare static asset CSP & security headers
+└── _headers          # Native Cloudflare static asset CSP, COOP/CORP, HSTS & security headers
 src/
 ├── react-app/
-│   ├── cartridges/   # Swappable DomainConfig SQL, clamped params, POIs & tests
-│   ├── components/   # Domain-agnostic Canvas 2D views, CollapsiblePanel, GlassCockpit
-│   ├── db/           # Hardened Web Worker DuckDB-Wasm singleton + React Context
-│   ├── types/        # Shared DomainConfig & QueryResult contracts
-│   └── utils/        # Pure slice math, color scales, and SQL tokenizer/guards
+│   ├── cartridges/   # Swappable DomainConfig SQL, clamped params, KPIs, POIs & alert reports
+│   ├── components/   # Domain-agnostic Canvas 2D views, playback, modals, inline SVG icons & UI hooks
+│   ├── db/           # Hardened Web Worker DuckDB-Wasm singleton + useDuckDB hook
+│   ├── types/        # Shared DomainConfig, EngineStatus & QueryResult contracts
+│   └── utils/        # Pure slice math, color scales, playback timeline & SQL parser/guards
 └── worker/
     └── index.ts      # Zero-dependency Cloudflare Worker fallback (no DuckDB imports)
 ```
