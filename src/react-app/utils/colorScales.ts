@@ -3,6 +3,7 @@ import { clamp } from "./slice";
 export type ColorScaleKind = "sequential" | "diverging";
 
 export type ColormapPreset =
+	| "mission"
 	| "telemetry"
 	| "viridis"
 	| "plasma"
@@ -16,6 +17,11 @@ export interface ColormapOption {
 }
 
 export const COLORMAP_OPTIONS: ColormapOption[] = [
+	{
+		id: "mission",
+		label: "Mission Control",
+		description: "Ice–White–Amber–Crimson · Emerald–Silver–Crimson",
+	},
 	{
 		id: "telemetry",
 		label: "Telemetry Classic",
@@ -46,6 +52,12 @@ export const COLORMAP_OPTIONS: ColormapOption[] = [
 type RGB = readonly [number, number, number];
 
 const SEQUENTIAL_PRESETS: Record<ColormapPreset, readonly RGB[]> = {
+	mission: [
+		[56, 189, 248],
+		[241, 245, 249],
+		[245, 158, 11],
+		[239, 68, 68],
+	],
 	telemetry: [
 		[59, 130, 246],
 		[34, 211, 238],
@@ -80,6 +92,11 @@ const SEQUENTIAL_PRESETS: Record<ColormapPreset, readonly RGB[]> = {
 };
 
 const DIVERGING_PRESETS: Record<ColormapPreset, readonly RGB[]> = {
+	mission: [
+		[52, 211, 153],
+		[148, 163, 184],
+		[239, 68, 68],
+	],
 	telemetry: [
 		[16, 185, 129],
 		[148, 163, 184],

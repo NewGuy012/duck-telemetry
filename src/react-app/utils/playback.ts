@@ -154,7 +154,7 @@ export function getElapsedForIndex(
 	return timeline.timesSec[localIdx] ?? 0;
 }
 
-export function formatPlaybackClock(seconds: number): string {
+export function formatPlaybackClock(seconds: number, prefix = ""): string {
 	const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
 	const totalTenths = Math.floor(s * 10 + 1e-6);
 	const tenths = totalTenths % 10;
@@ -165,8 +165,9 @@ export function formatPlaybackClock(seconds: number): string {
 	const hrs = Math.floor(totalMin / 60);
 
 	const secStr = `${String(secs).padStart(2, "0")}.${tenths}`;
-	if (hrs > 0) {
-		return `${hrs}:${String(mins).padStart(2, "0")}:${secStr}`;
-	}
-	return `${String(mins).padStart(2, "0")}:${secStr}`;
+	const body =
+		hrs > 0
+			? `${hrs}:${String(mins).padStart(2, "0")}:${secStr}`
+			: `${String(mins).padStart(2, "0")}:${secStr}`;
+	return prefix ? `${prefix}${body}` : body;
 }

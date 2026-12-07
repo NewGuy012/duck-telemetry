@@ -22,8 +22,11 @@ import {
 } from "../../utils/slice";
 import {
 	assertReadOnlyStatement,
+	getStatementKind,
 	isReadOnlyStatement,
+	MAX_SQL_LENGTH,
 	prepareExplainSql,
+	prepareSummarizeSql,
 	tokenizeSql,
 } from "../../utils/sqlHighlight";
 import {
@@ -43,12 +46,16 @@ function makeResult(columnData: Record<string, TelemetryColumn>): QueryResult {
 }
 
 describe("Cartridges & SQL Generation", () => {
-	test("registers all three cartridges with valid schemas, controls, and clamped SQL", () => {
-		expect(CARTRIDGES.map((c) => c.id)).toEqual(["motorsport", "aerospace", "ev"]);
+	test("registers all four cartridges with valid schemas, controls, HUD/scatter/presets, and clamped SQL", () => {
+		expect(CARTRIDGES.map((c) => c.id)).toEqual(["orbital", "motorsport", "aerospace", "ev"]);
 
 		for (const cartridge of CARTRIDGES) {
 			expect(cartridge.initSql.length).toBeGreaterThan(100);
 			expect(cartridge.traces.length).toBeGreaterThanOrEqual(8);
+			expect(cartridge.regime?.column).toBeTruthy();
+			expect(cartridge.scatter?.xColumn).toBeTruthy();
+			expect(cartridge.hud?.gauges.length).toBeGreaterThanOrEqual(3);
+			expect(cartridge.sqlPresets?.length).toBeGreaterThanOrEqual(3);
 			expect(
 				cartridge.spatial.colorOptions.some(
 					(o) => o.column === cartridge.spatial.defaultColorColumn,
@@ -58,6 +65,10 @@ describe("Cartridges & SQL Generation", () => {
 			const sql = cartridge.buildQuery(getDefaultParams(cartridge.controls));
 			for (const trace of cartridge.traces) expect(sql).toContain(trace.column);
 			for (const opt of cartridge.spatial.colorOptions) expect(sql).toContain(opt.column);
+			expect(sql).toContain(cartridge.regime!.column);
+			for (const preset of cartridge.sqlPresets!) {
+				expect(isReadOnlyStatement(preset.sql)).toBe(true);
+			}
 			for (const ctrl of cartridge.controls) {
 				expect(ctrl.min).toBeLessThan(ctrl.max);
 				expect(ctrl.step).toBeGreaterThan(0);
@@ -65,6 +76,12 @@ describe("Cartridges & SQL Generation", () => {
 				expect(ctrl.defaultValue).toBeLessThanOrEqual(ctrl.max);
 			}
 		}
+
+		const orb = getCartridgeById("orbital");
+		const orbSql = orb.buildQuery({ maxQLimitKpa: 35, axialGLimit: 4.1, heatFluxLimit: 360, smoothSec: 4 });
+		expect(orbSql).toContain("RANGE BETWEEN 2 PRECEDING AND 2 FOLLOWING");
+		expect(orbSql).toContain("LEFT ASOF JOIN stage2_orbit");
+		expect(orbSql).toContain("dynamic_pressure_kpa >= 35");
 
 		const ms = getCartridgeById("motorsport");
 		expect(ms.buildQuery({ smoothWindow: 9, latGThreshold: 2.1, speedLossCutoff: 4.5 })).toContain(
@@ -106,6 +123,12 @@ describe("Security Guards, SQL Parser & CSP", () => {
 		expect(isReadOnlyStatement("WITH x AS (SELECT 1) SELECT * FROM x;")).toBe(true);
 		expect(isReadOnlyStatement("-- test\nEXPLAIN SELECT 1")).toBe(true);
 		expect(isReadOnlyStatement("SELECT $$hello; world$$ AS s")).toBe(true);
+		expect(isReadOnlyStatement("PIVOT lap_a ON gear USING AVG(speed_kph)")).toBe(true);
+		expect(getStatementKind("SUMMARIZE SELECT 1")).toBe("SUMMARIZE");
+		expect(prepareSummarizeSql("SELECT 1;")).toBe("SUMMARIZE (SELECT 1)");
+		expect(() => prepareSummarizeSql("EXPLAIN SELECT 1")).toThrow();
+		expect(() => prepareSummarizeSql("SUMMARIZE SELECT 1")).toThrow();
+		expect(isReadOnlyStatement(`SELECT '${"a".repeat(MAX_SQL_LENGTH)}'`)).toBe(false);
 
 		// Mutating, multi-statement, and parser-confusion bypass attempts must be rejected
 		const blocked = [
@@ -208,6 +231,44 @@ describe("Color Scales, Slice Math & Episode Analysis", () => {
 	});
 
 	test("produces slice-aware KPIs, insights, and categorized alerts across all domains", () => {
+		const orb = getCartridgeById("orbital");
+		const orbSession = analyzeCartridgeSession(
+			orb,
+			makeResult({
+				mission_time_s: [0, 68, 152, 272, 400, 440, 500],
+				altitude_km: [0, 12.2, 69.0, 142.0, 60.0, 26.0, 1.2],
+				velocity_mps: [0, 565, 2150, 1830, 1650, 1280, 180],
+				dynamic_pressure_kpa: [0, 38.2, 0.2, 0, 6.0, 31.0, 8.0],
+				axial_g: [1.28, 2.2, 3.72, 0.04, 3.9, 2.1, 3.1],
+				heat_flux_kw_m2: [0, 80, 15, 0, 280, 405, 10],
+				propellant_pct: [100, 62, 16.5, 16.5, 11.0, 7.5, 2.1],
+				flight_phase: ["Ascent", "Max-Q", "Stage Sep", "Exo Coast", "Entry Burn", "Aero Glide", "Landing Burn"],
+				is_envelope_alert: [0, 1, 1, 0, 1, 1, 0],
+			}),
+			getDefaultParams(orb.controls),
+		);
+		expect(orbSession.kpis.length).toBe(4);
+		expect(orbSession.insights.some((i) => i.id === "orb-maxq")).toBe(true);
+		const orbAlerts = analyzeCartridgeAlerts(
+			orb,
+			makeResult({
+				mission_time_s: [68, 69, 150, 400, 440, 441],
+				altitude_km: [12, 13, 68, 58, 28, 27],
+				dynamic_pressure_kpa: [38, 37, 0.2, 35, 12, 11],
+				axial_g: [2.1, 2.2, 3.8, 3.9, 2.0, 1.9],
+				heat_flux_kw_m2: [80, 82, 10, 360, 410, 395],
+				flight_phase: ["Max-Q", "Max-Q", "Ascent", "Entry Burn", "Aero Glide", "Aero Glide"],
+				is_envelope_alert: [1, 1, 1, 1, 1, 1],
+			}),
+			getDefaultParams(orb.controls),
+		);
+		expect(orbAlerts.categories.map((c) => c.id)).toEqual([
+			"compound-reentry",
+			"heat-flux",
+			"axial-g",
+			"max-q",
+		]);
+
 		const ms = getCartridgeById("motorsport");
 		const msDist = Array.from({ length: 50 }, (_, i) => i * 20);
 		const msSession = analyzeCartridgeSession(

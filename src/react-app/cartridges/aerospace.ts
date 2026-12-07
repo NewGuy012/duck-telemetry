@@ -5,15 +5,16 @@ import type {
 	InsightSeverity,
 	QueryResult,
 	SessionAnalysis,
-	TelemetryAlert,
 	TelemetryKpi,
 	XRangeFilter,
 } from "../types/telemetry";
+import { formatAxisRange } from "../utils/slice";
 import {
 	type AlertCategoryDef,
 	assembleAlertReport,
 	buildEpisodeAlert,
 	collectFlagEpisodes,
+	compactFacts,
 	computeAxisRangeStats,
 	computeEpisodeStats,
 	countAxisMatches,
@@ -26,79 +27,40 @@ import {
 	integrateTrapezoid,
 	resolveParams,
 } from "./analysisHelpers";
-import { formatAxisRange } from "../utils/slice";
 
 const AEROSPACE_CONTROLS: ControlDef[] = [
-	{
-		id: "gForceLimit",
-		label: "G-Load Limit",
-		min: 1.2,
-		max: 2.5,
-		step: 0.05,
-		defaultValue: 1.55,
-		unit: "G",
-		format: (v) => `±${v.toFixed(2)} G`,
-	},
-	{
-		id: "egtLimit",
-		label: "EGT Limit",
-		min: 720,
-		max: 900,
-		step: 10,
-		defaultValue: 810,
-		unit: "°C",
-	},
-	{
-		id: "turbulenceStdLimit",
-		label: "Turbulence σ",
-		min: 0.04,
-		max: 0.25,
-		step: 0.01,
-		defaultValue: 0.1,
-		unit: "G",
-		format: (v) => `σ > ${v.toFixed(2)} G`,
-	},
-	{
-		id: "aoaLimit",
-		label: "AoA Limit",
-		min: 4.5,
-		max: 7.5,
-		step: 0.25,
-		defaultValue: 6.75,
-		unit: "deg",
-		format: (v) => `${v.toFixed(2)}°`,
-	},
+	{ id: "gForceLimit", label: "G-Load Limit", min: 1.2, max: 2.5, step: 0.05, defaultValue: 1.55, unit: "G", format: (v) => `±${v.toFixed(2)} G` },
+	{ id: "egtLimit", label: "EGT Limit", min: 720, max: 900, step: 10, defaultValue: 810, unit: "°C" },
+	{ id: "turbulenceStdLimit", label: "Turbulence σ", min: 0.04, max: 0.25, step: 0.01, defaultValue: 0.1, unit: "G", format: (v) => `σ > ${v.toFixed(2)} G` },
+	{ id: "aoaLimit", label: "AoA Limit", min: 4.5, max: 7.5, step: 0.25, defaultValue: 6.75, unit: "deg", format: (v) => `${v.toFixed(2)}°` },
 ];
+
+const FLIGHT_PHASE_COLORS: Record<string, string> = {
+	Takeoff: "#34d399",
+	Climb: "#38bdf8",
+	Cruise: "#64748b",
+	Turbulence: "#f43f5e",
+	Descent: "#a855f7",
+	Landing: "#f59e0b",
+};
 
 function analyzeAerospaceSession(
 	result: QueryResult,
 	params: Record<string, number>,
 	rangeFilter?: XRangeFilter,
 ): SessionAnalysis {
-	const insights: EngineeringInsight[] = [];
 	const kpis: TelemetryKpi[] = [];
+	const insights: EngineeringInsight[] = [];
 	const xArr = result.columnData.time_s;
 	if (!xArr || result.rowCount === 0) return { kpis, insights };
 
-	const {
-		gForceLimit: gLimit,
-		egtLimit,
-		turbulenceStdLimit,
-		aoaLimit,
-	} = resolveParams(AEROSPACE_CONTROLS, params);
+	const { gForceLimit: gLimit, egtLimit, turbulenceStdLimit, aoaLimit } = resolveParams(AEROSPACE_CONTROLS, params);
 
 	const phaseArr = result.columnData.flight_phase;
 	if (phaseArr) {
-		const { matched: turbPts, total } = countAxisMatches(
-			xArr,
-			result.rowCount,
-			(i) => String(phaseArr[i]) === "Turbulence",
-			rangeFilter,
-		);
-		const topPhase =
-			getDominantStringInRange(phaseArr, xArr, result.rowCount, rangeFilter) ??
-			"Cruise";
-		const turbPct = total > 0 ? (turbPts / total) * 100 : 0;
+		const { matched, total } = countAxisMatches(xArr, result.rowCount, (i) => String(phaseArr[i]) === "Turbulence", rangeFilter);
+		const topPhase = getDominantStringInRange(phaseArr, xArr, result.rowCount, rangeFilter) ?? "Cruise";
+		const turbPct = total > 0 ? (matched / total) * 100 : 0;
 		kpis.push({
 			id: "aero-kpi-phase",
 			label: "Dominant Phase",
@@ -108,18 +70,8 @@ function analyzeAerospaceSession(
 		});
 	}
 
-	const altStats = computeAxisRangeStats(
-		result.columnData.altitude_ft,
-		xArr,
-		result.rowCount,
-		rangeFilter,
-	);
-	const machStats = computeAxisRangeStats(
-		result.columnData.mach,
-		xArr,
-		result.rowCount,
-		rangeFilter,
-	);
+	const altStats = computeAxisRangeStats(result.columnData.altitude_ft, xArr, result.rowCount, rangeFilter);
+	const machStats = computeAxisRangeStats(result.columnData.mach, xArr, result.rowCount, rangeFilter);
 	if (altStats) {
 		kpis.push({
 			id: "aero-kpi-alt",
@@ -130,15 +82,9 @@ function analyzeAerospaceSession(
 		});
 	}
 
-	const gStats = computeAxisRangeStats(
-		result.columnData.g_force,
-		xArr,
-		result.rowCount,
-		rangeFilter,
-	);
+	const gStats = computeAxisRangeStats(result.columnData.g_force, xArr, result.rowCount, rangeFilter);
 	if (gStats) {
-		const gDelta = gLimit - 1.0;
-		const breached = gStats.max > gLimit || gStats.min < 1.0 - gDelta;
+		const breached = gStats.max > gLimit || gStats.min < 2.0 - gLimit;
 		kpis.push({
 			id: "aero-kpi-g",
 			label: "G-Load Envelope",
@@ -148,13 +94,7 @@ function analyzeAerospaceSession(
 		});
 	}
 
-	const fuelBurnLb = integrateTrapezoid(
-		xArr,
-		result.columnData.fuel_flow_pph,
-		result.rowCount,
-		1 / 3600,
-		rangeFilter,
-	);
+	const fuelBurnLb = integrateTrapezoid(xArr, result.columnData.fuel_flow_pph, result.rowCount, 1 / 3600, rangeFilter);
 	if (fuelBurnLb !== null) {
 		kpis.push({
 			id: "aero-kpi-fuel",
@@ -165,30 +105,9 @@ function analyzeAerospaceSession(
 		});
 	}
 
-	const cruiseBounds = { minX: 400, maxX: 2600 };
-	const cruiseAnomaly = collectFlagEpisodes(
-		xArr,
-		result.columnData.is_anomaly,
-		result.columnData.g_force,
-		result.rowCount,
-		80,
-		60,
-		"max",
-		rangeFilter,
-	).find((c) => c.startX >= 400 && c.endX <= 2600);
-
-	const turbPeak =
-		cruiseAnomaly ??
-		findExtremeWindow(
-			xArr,
-			result.columnData.g_force,
-			result.rowCount,
-			"max",
-			120,
-			cruiseBounds,
-			rangeFilter,
-		);
-
+	const cruiseAnomaly = collectFlagEpisodes(xArr, result.columnData.is_anomaly, result.columnData.g_force, result.rowCount, 80, 60, "max", rangeFilter)
+		.find((c) => c.startX >= 400 && c.endX <= 2600);
+	const turbPeak = cruiseAnomaly ?? findExtremeWindow(xArr, result.columnData.g_force, result.rowCount, "max", 120, { minX: 400, maxX: 2600 }, rangeFilter);
 	if (turbPeak) {
 		insights.push({
 			id: "aero-turbulence",
@@ -198,121 +117,67 @@ function analyzeAerospaceSession(
 			startX: turbPeak.startX,
 			endX: turbPeak.endX,
 			peakIndex: turbPeak.peakIndex,
-			issue: `Rapid vertical load oscillation exceeds the ±${gLimit.toFixed(2)} G envelope in cruise, elevating airframe fatigue and stall-margin variance.`,
-			solutions:
-				"Slow to turbulence penetration speed (Va / M0.76), request a ±2,000 ft flight level change out of shear layer, and stabilize thrust manually.",
+			issue: `Vertical load oscillation exceeds ±${gLimit.toFixed(2)} G in cruise, elevating airframe fatigue.`,
+			solutions: "Slow to Va / M0.76 turbulence speed, request ±2,000 ft flight level change, and stabilize thrust.",
 		});
 	}
 
-	const egtPeak = findExtremeWindow(
-		xArr,
-		result.columnData.egt_c,
-		result.rowCount,
-		"max",
-		90,
-		undefined,
-		rangeFilter,
-	);
+	const egtPeak = findExtremeWindow(xArr, result.columnData.egt_c, result.rowCount, "max", 90, undefined, rangeFilter);
 	if (egtPeak) {
+		const over = egtPeak.peakValue > egtLimit;
 		insights.push({
 			id: "aero-egt-peak",
 			title: "Exhaust Gas Over-Temp Excursion",
-			severity: egtPeak.peakValue > egtLimit ? "critical" : "info",
+			severity: over ? "critical" : "info",
 			metricBadge: `${egtPeak.peakValue.toFixed(0)} °C (limit ${egtLimit} °C)`,
-			startX: egtPeak.startX,
-			endX: egtPeak.endX,
-			peakIndex: egtPeak.peakIndex,
-			issue:
-				egtPeak.peakValue > egtLimit
-					? `EGT rises ${(egtPeak.peakValue - egtLimit).toFixed(0)} °C above the ${egtLimit} °C threshold, accelerating high-pressure turbine blade thermal creep.`
-					: `Peak EGT remains within the ${egtLimit} °C limit, though localized thermal loading peaks under sustained high thrust.`,
-			solutions:
-				"Reduce thrust setting from MCT to climb/cruise derate, shed non-essential bleed-air loads, and schedule hot-section borescope inspection.",
+			...egtPeak,
+			issue: over
+				? `EGT rises ${(egtPeak.peakValue - egtLimit).toFixed(0)} °C above ${egtLimit} °C, accelerating turbine blade creep.`
+				: `Peak EGT stays within ${egtLimit} °C under sustained high thrust.`,
+			solutions: "Reduce thrust to climb/cruise derate, shed non-essential bleed loads, and schedule hot-section borescope.",
 		});
 	}
 
-	const aoaPeak = findExtremeWindow(
-		xArr,
-		result.columnData.aoa_deg,
-		result.rowCount,
-		"max",
-		70,
-		undefined,
-		rangeFilter,
-	);
+	const aoaPeak = findExtremeWindow(xArr, result.columnData.aoa_deg, result.rowCount, "max", 70, undefined, rangeFilter);
 	if (aoaPeak) {
-		const phaseText = phaseArr?.[aoaPeak.peakIndex]
-			? ` · ${String(phaseArr[aoaPeak.peakIndex])}`
-			: "";
-		const exceedsAoa = aoaPeak.peakValue > aoaLimit;
+		const over = aoaPeak.peakValue > aoaLimit;
+		const phaseSuffix = phaseArr?.[aoaPeak.peakIndex] ? ` · ${String(phaseArr[aoaPeak.peakIndex])}` : "";
 		insights.push({
 			id: "aero-aoa-peak",
-			title: exceedsAoa ? "High-Alpha AoA Exceedance" : "Peak Angle of Attack",
-			severity: exceedsAoa ? "warning" : "info",
-			metricBadge: `${aoaPeak.peakValue.toFixed(2)}° (limit ${aoaLimit.toFixed(2)}°)${phaseText}`,
-			startX: aoaPeak.startX,
-			endX: aoaPeak.endX,
-			peakIndex: aoaPeak.peakIndex,
-			issue: exceedsAoa
-				? `Angle of attack reaches ${aoaPeak.peakValue.toFixed(2)}° (> ${aoaLimit.toFixed(2)}° limit), eroding stall margin under pitch rotation or gust load.`
-				: `Peak angle of attack stays within the ${aoaLimit.toFixed(2)}° envelope at ${aoaPeak.peakValue.toFixed(2)}°.`,
-			solutions:
-				"Trim pitch attitude smoothly, verify airspeed stays above Vls + 15 kts in gusts, and avoid abrupt flare back-pressure.",
+			title: over ? "High-Alpha AoA Exceedance" : "Peak Angle of Attack",
+			severity: over ? "warning" : "info",
+			metricBadge: `${aoaPeak.peakValue.toFixed(2)}° (limit ${aoaLimit.toFixed(2)}°)${phaseSuffix}`,
+			...aoaPeak,
+			issue: over
+				? `Angle of attack reaches ${aoaPeak.peakValue.toFixed(2)}° (> ${aoaLimit.toFixed(2)}°), eroding stall margin.`
+				: `Peak AoA stays within ${aoaLimit.toFixed(2)}° at ${aoaPeak.peakValue.toFixed(2)}°.`,
+			solutions: "Trim pitch smoothly and maintain airspeed above Vls + 15 kts in gusts.",
 		});
 	}
 
-	const takeoffEgt = findExtremeWindow(
-		xArr,
-		result.columnData.egt_c,
-		result.rowCount,
-		"max",
-		75,
-		{ minX: 0, maxX: 300 },
-		rangeFilter,
-	);
+	const takeoffEgt = findExtremeWindow(xArr, result.columnData.egt_c, result.rowCount, "max", 75, { minX: 0, maxX: 300 }, rangeFilter);
 	if (takeoffEgt) {
-		const n1Text = formatMetricSuffix(
-			result.columnData.n1_pct,
-			takeoffEgt.peakIndex,
-			(v) => `${v.toFixed(0)}% N1`,
-		);
 		insights.push({
 			id: "aero-takeoff-thermal",
 			title: "Takeoff Thrust Thermal Peak",
 			severity: takeoffEgt.peakValue > egtLimit ? "warning" : "info",
-			metricBadge: `${takeoffEgt.peakValue.toFixed(0)} °C${n1Text}`,
-			startX: takeoffEgt.startX,
-			endX: takeoffEgt.endX,
-			peakIndex: takeoffEgt.peakIndex,
-			issue:
-				"High takeoff N1 power in dense low-altitude air drives elevated EGT and peak fuel-burn rate during initial climb.",
-			solutions:
-				"Use assumed-temperature flex takeoff derate when runway margin permits and engage climb thrust promptly at acceleration altitude.",
+			metricBadge: `${takeoffEgt.peakValue.toFixed(0)} °C${formatMetricSuffix(result.columnData.n1_pct, takeoffEgt.peakIndex, (v) => `${v.toFixed(0)}% N1`)}`,
+			...takeoffEgt,
+			issue: "High takeoff N1 in dense low-altitude air drives elevated EGT and peak fuel burn.",
+			solutions: "Use assumed-temperature flex takeoff derate and engage climb thrust promptly at acceleration altitude.",
 		});
 	}
 
-	const landingG = findExtremeWindow(
-		xArr,
-		result.columnData.g_force,
-		result.rowCount,
-		"max",
-		60,
-		{ minX: 2650, maxX: 3000 },
-		rangeFilter,
-	);
+	const landingG = findExtremeWindow(xArr, result.columnData.g_force, result.rowCount, "max", 60, { minX: 2650, maxX: 3000 }, rangeFilter);
 	if (landingG) {
 		insights.push({
 			id: "aero-touchdown",
 			title: "Landing Flare & Touchdown Spike",
 			severity: landingG.peakValue > gLimit ? "warning" : "info",
 			metricBadge: `${landingG.peakValue.toFixed(2)} G touchdown`,
-			startX: landingG.startX,
-			endX: landingG.endX,
-			peakIndex: landingG.peakIndex,
-			issue:
-				"Firm touchdown sink rate followed by reverse-thrust spool-up concentrates shock loads on main landing gear and raises EGT.",
-			solutions:
-				"Initiate flare slightly earlier around 30 ft RA, hold nose attitude smoothly through touchdown, and modulate reverse thrust cleanly.",
+			...landingG,
+			issue: "Firm touchdown sink rate and reverse-thrust spool-up concentrate landing-gear shock loads.",
+			solutions: "Initiate flare slightly earlier near 30 ft RA and hold nose attitude smoothly through touchdown.",
 		});
 	}
 
@@ -331,10 +196,21 @@ export const aerospaceCartridge: DomainConfig = {
 	xUnit: "s",
 	playbackTimeColumn: "time_s",
 	controls: AEROSPACE_CONTROLS,
+	regime: { column: "flight_phase", colors: FLIGHT_PHASE_COLORS },
+	hud: {
+		phaseColumn: "flight_phase",
+		alertColumn: "is_anomaly",
+		alertLabel: "ANOMALY",
+		gauges: [
+			{ column: "altitude_ft", label: "ALT", unit: "ft", min: 0, max: 38000, decimals: 0, color: "#818cf8" },
+			{ column: "airspeed_kts", label: "IAS", unit: "kts", min: 0, max: 520, decimals: 0, color: "#22d3ee" },
+			{ column: "g_force", label: "LOAD", unit: "G", min: 0.2, max: 2.0, decimals: 2, color: "#f59e0b" },
+			{ column: "egt_c", label: "EGT", unit: "°C", min: 500, max: 900, decimals: 0, color: "#fb7185" },
+		],
+	},
 	spatial: {
 		title: "Flight Path Trajectory (km)",
-		description:
-			"2D ground track across all 6 flight phases colored by selected metric. Red markers indicate G-load or EGT threshold anomalies.",
+		description: "2D ground track across all 6 flight phases. Red markers indicate G-load, AoA, or EGT anomalies.",
 		xColumn: "x",
 		yColumn: "y",
 		defaultColorColumn: "altitude_ft",
@@ -343,58 +219,35 @@ export const aerospaceCartridge: DomainConfig = {
 		flagLabel: "anomalies",
 		flagColor: "#f43f5e",
 		colorOptions: [
-			{
-				column: "altitude_ft",
-				label: "Altitude",
-				unit: "ft",
-				scale: "sequential",
-			},
-			{
-				column: "g_force",
-				label: "Vertical G-Load",
-				unit: "G",
-				scale: "sequential",
-			},
-			{
-				column: "egt_c",
-				label: "EGT Temp",
-				unit: "°C",
-				scale: "sequential",
-			},
-			{
-				column: "vertical_speed_fpm",
-				label: "Vertical Speed",
-				unit: "ft/min",
-				scale: "diverging",
-			},
-			{
-				column: "mach",
-				label: "Mach Number",
-				unit: "M",
-				scale: "sequential",
-			},
+			{ column: "altitude_ft", label: "Altitude", unit: "ft", scale: "sequential" },
+			{ column: "g_force", label: "Vertical G-Load", unit: "G", scale: "sequential" },
+			{ column: "egt_c", label: "EGT Temp", unit: "°C", scale: "sequential" },
+			{ column: "vertical_speed_fpm", label: "Vertical Speed", unit: "ft/min", scale: "diverging" },
+			{ column: "mach", label: "Mach Number", unit: "M", scale: "sequential" },
+		],
+	},
+	scatter: {
+		title: "V–n Flight Envelope (Airspeed vs G-Load)",
+		xColumn: "airspeed_kts",
+		xLabel: "Airspeed",
+		xUnit: "kts",
+		yColumn: "g_force",
+		yLabel: "Vertical G",
+		yUnit: "G",
+		colorColumn: "altitude_ft",
+		colorScale: "sequential",
+		xMin: 0,
+		xMax: 520,
+		yMin: 0.2,
+		yMax: 2.2,
+		referenceShapes: [
+			{ kind: "hline", y: 1.0, label: "1.0 G", color: "#475569" },
+			{ kind: "hline", y: 1.55, paramId: "gForceLimit", symmetricAround: 1.0, label: "G-Limit", color: "#f59e0b" },
 		],
 	},
 	traces: [
-		{
-			column: "altitude_ft",
-			label: "Altitude",
-			unit: "ft",
-			color: "#818cf8",
-			defaultVisible: true,
-			areaFill: true,
-			yMin: 0,
-			yMax: 38000,
-		},
-		{
-			column: "airspeed_kts",
-			label: "Airspeed",
-			unit: "kts",
-			color: "#22d3ee",
-			defaultVisible: true,
-			yMin: 0,
-			yMax: 520,
-		},
+		{ column: "altitude_ft", label: "Altitude", unit: "ft", color: "#818cf8", defaultVisible: true, areaFill: true, yMin: 0, yMax: 38000 },
+		{ column: "airspeed_kts", label: "Airspeed", unit: "kts", color: "#22d3ee", defaultVisible: true, yMin: 0, yMax: 520 },
 		{
 			column: "g_force",
 			label: "G-Force",
@@ -405,6 +258,7 @@ export const aerospaceCartridge: DomainConfig = {
 			yMax: 2.0,
 			flagColumn: "is_anomaly",
 			flagColor: "#f43f5e",
+			threshold: { paramId: "gForceLimit", mode: "symmetricAround", center: 1.0, color: "#f59e0b" },
 		},
 		{
 			column: "egt_c",
@@ -416,42 +270,12 @@ export const aerospaceCartridge: DomainConfig = {
 			yMax: 900,
 			flagColumn: "is_anomaly",
 			flagColor: "#f43f5e",
+			threshold: { paramId: "egtLimit", color: "#fb7185" },
 		},
-		{
-			column: "vertical_speed_fpm",
-			label: "Vertical Speed",
-			unit: "ft/min",
-			color: "#38bdf8",
-			defaultVisible: false,
-			zeroLine: true,
-		},
-		{
-			column: "mach",
-			label: "Mach Number",
-			unit: "M",
-			color: "#a78bfa",
-			defaultVisible: false,
-			yMin: 0,
-			yMax: 0.95,
-		},
-		{
-			column: "n1_pct",
-			label: "Engine N1 Thrust",
-			unit: "%",
-			color: "#34d399",
-			defaultVisible: false,
-			areaFill: true,
-			yMin: 0,
-			yMax: 105,
-		},
-		{
-			column: "fuel_flow_pph",
-			label: "Fuel Flow",
-			unit: "lb/hr",
-			color: "#facc15",
-			defaultVisible: false,
-			areaFill: true,
-		},
+		{ column: "vertical_speed_fpm", label: "Vertical Speed", unit: "ft/min", color: "#38bdf8", defaultVisible: false, zeroLine: true },
+		{ column: "mach", label: "Mach Number", unit: "M", color: "#a78bfa", defaultVisible: false, yMin: 0, yMax: 0.95 },
+		{ column: "n1_pct", label: "Engine N1 Thrust", unit: "%", color: "#34d399", defaultVisible: false, areaFill: true, yMin: 0, yMax: 105 },
+		{ column: "fuel_flow_pph", label: "Fuel Flow", unit: "lb/hr", color: "#facc15", defaultVisible: false, areaFill: true },
 		{
 			column: "aoa_deg",
 			label: "Angle of Attack",
@@ -462,14 +286,50 @@ export const aerospaceCartridge: DomainConfig = {
 			yMax: 14,
 			flagColumn: "is_anomaly",
 			flagColor: "#f43f5e",
+			threshold: { paramId: "aoaLimit", color: "#f472b6" },
+		},
+	],
+	sqlPresets: [
+		{
+			id: "aero-phases",
+			label: "Flight Phase Breakdown (GROUP BY ALL)",
+			badge: "PHASES",
+			sql: `WITH w AS (
+	SELECT *, STDDEV(g_force) OVER (ORDER BY time_s ROWS BETWEEN 60 PRECEDING AND 60 FOLLOWING) AS gv,
+		COALESCE(LEAD(altitude_ft, 20) OVER (ORDER BY time_s) - LAG(altitude_ft, 20) OVER (ORDER BY time_s), 0.0) AS d_alt
+	FROM flight_log
+)
+SELECT
+	CASE WHEN time_s < 180 THEN 'Takeoff' WHEN time_s > 2780 THEN 'Landing' WHEN gv > 0.10 THEN 'Turbulence' WHEN d_alt > 45 THEN 'Climb' WHEN d_alt < -45 THEN 'Descent' ELSE 'Cruise' END AS phase,
+	COUNT(*) AS samples,
+	ROUND(AVG(altitude_ft), 0) AS avg_alt_ft,
+	ROUND(MAX(g_force), 2) AS max_g,
+	ROUND(MAX(egt_c), 1) AS peak_egt_c
+FROM w
+GROUP BY ALL
+ORDER BY samples DESC;`,
+		},
+		{
+			id: "aero-egt-corr",
+			label: "Propulsion Correlation (corr & regr_slope)",
+			badge: "REGR",
+			sql: `SELECT
+	ROUND(corr(n1_pct, egt_c), 4) AS corr_n1_egt,
+	ROUND(regr_slope(egt_c, n1_pct), 2) AS deg_c_per_n1_pct,
+	ROUND(arg_max(time_s, egt_c), 1) AS peak_egt_time_s,
+	ROUND(MAX(egt_c), 1) AS peak_egt_c
+FROM flight_log;`,
+		},
+		{
+			id: "aero-summarize",
+			label: "Full Flight Log Profile (SUMMARIZE)",
+			badge: "SUMMARIZE",
+			sql: `SUMMARIZE SELECT altitude_ft, airspeed_kts, g_force, egt_c, n1_pct FROM flight_log;`,
 		},
 	],
 	initSql: `
 CREATE OR REPLACE TABLE flight_log AS
-WITH seq AS (
-	SELECT i, (i * 0.1)::DOUBLE AS time_s
-	FROM generate_series(0, 29999) AS s(i)
-)
+WITH seq AS (SELECT i, (i * 0.1)::DOUBLE AS time_s FROM generate_series(0, 29999) AS s(i))
 SELECT
 	time_s,
 	ROUND(time_s * 0.145 + 18.0 * SIN(time_s * 0.0028), 3) AS x,
@@ -521,58 +381,31 @@ SELECT
 FROM seq;
 `.trim(),
 	buildQuery: (params) => {
-		const {
-			gForceLimit: gLimit,
-			egtLimit,
-			turbulenceStdLimit,
-			aoaLimit,
-		} = resolveParams(AEROSPACE_CONTROLS, params);
+		const { gForceLimit: gLimit, egtLimit, turbulenceStdLimit, aoaLimit } = resolveParams(AEROSPACE_CONTROLS, params);
 
 		return `WITH windowed AS (
 	SELECT
-		time_s,
-		x,
-		y,
-		altitude_ft,
-		airspeed_kts,
-		g_force,
-		egt_c,
-		n1_pct,
-		AVG(altitude_ft) OVER (
-			ORDER BY time_s
-			ROWS BETWEEN 40 PRECEDING AND 40 FOLLOWING
-		) AS smooth_alt_ft,
-		COALESCE(
-			LEAD(altitude_ft, 20) OVER (ORDER BY time_s) - LAG(altitude_ft, 20) OVER (ORDER BY time_s),
-			0.0
-		) AS delta_alt,
-		STDDEV(g_force) OVER (
-			ORDER BY time_s
-			ROWS BETWEEN 60 PRECEDING AND 60 FOLLOWING
-		) AS g_volatility
+		time_s, x, y, altitude_ft, airspeed_kts, g_force, egt_c, n1_pct,
+		AVG(altitude_ft) OVER (ORDER BY time_s ROWS BETWEEN 40 PRECEDING AND 40 FOLLOWING) AS smooth_alt_ft,
+		COALESCE(LEAD(altitude_ft, 20) OVER (ORDER BY time_s) - LAG(altitude_ft, 20) OVER (ORDER BY time_s), 0.0) AS delta_alt,
+		STDDEV(g_force) OVER (ORDER BY time_s ROWS BETWEEN 60 PRECEDING AND 60 FOLLOWING) AS g_volatility
 	FROM flight_log
 )
 SELECT
-	time_s,
-	x,
-	y,
+	time_s, x, y,
 	ROUND(smooth_alt_ft, 1) AS altitude_ft,
-	airspeed_kts,
-	g_force,
-	egt_c,
+	airspeed_kts, g_force, egt_c,
 	ROUND(delta_alt * 15.0, 0) AS vertical_speed_fpm,
 	ROUND((airspeed_kts * (1.0 + smooth_alt_ft * 0.000014)) / 661.5, 3) AS mach,
 	n1_pct,
 	ROUND((n1_pct * 122.0) * EXP(-smooth_alt_ft / 42000.0), 0) AS fuel_flow_pph,
-	ROUND(GREATEST(0.0,
-		CASE
-			WHEN time_s < 55.0 THEN 0.5
-			WHEN time_s < 750.0 THEN 6.2 + (g_force - 1.0) * 4.5
-			WHEN time_s < 2050.0 THEN 2.4 + (g_force - 1.0) * 4.2
-			WHEN time_s < 2915.0 THEN 4.8 + (g_force - 1.0) * 4.0
-			ELSE 0.8
-		END
-	), 2) AS aoa_deg,
+	ROUND(GREATEST(0.0, CASE
+		WHEN time_s < 55.0 THEN 0.5
+		WHEN time_s < 750.0 THEN 6.2 + (g_force - 1.0) * 4.5
+		WHEN time_s < 2050.0 THEN 2.4 + (g_force - 1.0) * 4.2
+		WHEN time_s < 2915.0 THEN 4.8 + (g_force - 1.0) * 4.0
+		ELSE 0.8
+	END), 2) AS aoa_deg,
 	CASE
 		WHEN time_s < 180.0 THEN 'Takeoff'
 		WHEN time_s > 2780.0 THEN 'Landing'
@@ -582,263 +415,129 @@ SELECT
 		ELSE 'Cruise'
 	END AS flight_phase,
 	CASE
-		WHEN ABS(g_force - 1.0) > ${(gLimit - 1.0).toFixed(2)}
-			OR egt_c > ${egtLimit}
-			OR aoa_deg > ${aoaLimit.toFixed(2)}
+		WHEN ABS(g_force - 1.0) > ${(gLimit - 1.0).toFixed(2)} OR egt_c > ${egtLimit} OR aoa_deg > ${aoaLimit.toFixed(2)}
 		THEN 1 ELSE 0
 	END AS is_anomaly
 FROM windowed
 ORDER BY time_s;`;
 	},
-	analyzeSession: (result, params, rangeFilter) =>
-		analyzeAerospaceSession(result, params, rangeFilter),
+	analyzeSession: analyzeAerospaceSession,
 	analyzeAlerts: (result, params, rangeFilter) => {
-		const { gForceLimit: gLimit, egtLimit, aoaLimit } = resolveParams(
-			AEROSPACE_CONTROLS,
-			params,
-		);
+		const { gForceLimit: gLimit, egtLimit, aoaLimit } = resolveParams(AEROSPACE_CONTROLS, params);
 		const gDeltaLimit = Number((gLimit - 1.0).toFixed(2));
 		const gLowerLimit = 1.0 - gDeltaLimit;
 		const xArr = result.columnData.time_s;
-		const flagArr = result.columnData.is_anomaly;
 		const gArr = result.columnData.g_force;
 		const egtArr = result.columnData.egt_c;
 		const aoaArr = result.columnData.aoa_deg;
 		const phaseArr = result.columnData.flight_phase;
 
-		const categoryDefs: Record<string, AlertCategoryDef> = {
-			"compound-excursion": {
-				label: "Compound G-Load & EGT",
-				description: `Simultaneous vertical acceleration exceedance (±${gLimit.toFixed(2)} G) and exhaust gas over-temperature (> ${egtLimit} °C) in the same flight event.`,
-				severity: "critical",
-			},
-			"egt-overtemp": {
-				label: "EGT Over-Temp",
-				description: `Exhaust Gas Temperature exceeds the ${egtLimit} °C limit, elevating turbine hot-section thermal stress and blade creep risk.`,
-				severity: "warning",
-			},
-			"g-load-turbulence": {
-				label: "Turbulence / En-Route G-Load",
-				description: `Vertical load factor exits the ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G envelope during climb, cruise, or descent gusts.`,
-				severity: "warning",
-			},
-			"landing-g-spike": {
-				label: "Landing Touchdown G-Spike",
-				description: `Vertical deceleration impulse during approach flare or touchdown exceeds the ${gLimit.toFixed(2)} G structural limit.`,
-				severity: "warning",
-			},
-			"aoa-high-alpha": {
-				label: "High-Alpha AoA Exceedance",
-				description: `Angle of attack exceeds ${aoaLimit.toFixed(2)}°, narrowing stall margin during rotation, climb, or flare.`,
-				severity: "warning",
-			},
-			"anomaly-flag": {
-				label: "Flight Telemetry Anomaly",
-				description: "Samples flagged with is_anomaly = 1 under active flight rules.",
-				severity: "warning",
-			},
+		const defs: Record<string, AlertCategoryDef> = {
+			"compound-excursion": { label: "Compound G-Load & EGT", description: `Simultaneous G-load (±${gLimit.toFixed(2)} G) and EGT (> ${egtLimit} °C) excursion.`, severity: "critical" },
+			"egt-overtemp": { label: "EGT Over-Temp", description: `Exhaust Gas Temperature exceeds ${egtLimit} °C hot-section margin.`, severity: "warning" },
+			"landing-g-spike": { label: "Landing Touchdown G-Spike", description: `Approach flare or touchdown load exceeds ${gLimit.toFixed(2)} G.`, severity: "warning" },
+			"g-load-turbulence": { label: "Turbulence / En-Route G-Load", description: `Vertical load exits ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G envelope.`, severity: "warning" },
+			"aoa-high-alpha": { label: "High-Alpha AoA Exceedance", description: `Angle of attack exceeds ${aoaLimit.toFixed(2)}°, narrowing stall margin.`, severity: "warning" },
+			"anomaly-flag": { label: "Flight Telemetry Anomaly", description: "Samples flagged with is_anomaly = 1.", severity: "warning" },
 		};
-		const categoryOrder = [
-			"compound-excursion",
-			"egt-overtemp",
-			"landing-g-spike",
-			"g-load-turbulence",
-			"aoa-high-alpha",
-			"anomaly-flag",
-		];
+		const order = ["compound-excursion", "egt-overtemp", "landing-g-spike", "g-load-turbulence", "aoa-high-alpha", "anomaly-flag"];
+		const episodes = collectFlagEpisodes(xArr, result.columnData.is_anomaly, gArr ?? egtArr ?? aoaArr, result.rowCount, 15, 60, "max", rangeFilter);
 
-		const episodes = collectFlagEpisodes(
-			xArr,
-			flagArr,
-			gArr ?? egtArr ?? aoaArr,
-			result.rowCount,
-			15,
-			60,
-			"max",
-			rangeFilter,
-		);
-
-		const alerts: TelemetryAlert[] = episodes.map((ep, idx) => {
-			const gStats = computeEpisodeStats(gArr, ep.indices);
-			const egtStats = computeEpisodeStats(egtArr, ep.indices);
-			const aoaStats = computeEpisodeStats(aoaArr, ep.indices);
-			const altStats = computeEpisodeStats(
-				result.columnData.altitude_ft,
-				ep.indices,
-			);
-			const n1Stats = computeEpisodeStats(result.columnData.n1_pct, ep.indices);
-			const dominantPhase = getDominantStringValue(phaseArr, ep.indices);
-
-			const gCount = gArr
-				? countMatchingInEpisode(ep.indices, (i) => {
-						const v = Number(gArr[i]);
-						return Number.isFinite(v) && Math.abs(v - 1.0) > gDeltaLimit;
-					})
-				: 0;
-			const egtCount = egtArr
-				? countMatchingInEpisode(ep.indices, (i) => {
-						const v = Number(egtArr[i]);
-						return Number.isFinite(v) && v > egtLimit;
-					})
-				: 0;
-			const aoaCount = aoaArr
-				? countMatchingInEpisode(ep.indices, (i) => {
-						const v = Number(aoaArr[i]);
-						return Number.isFinite(v) && v > aoaLimit;
-					})
-				: 0;
+		const alerts = episodes.map((ep, idx) => {
+			const gS = computeEpisodeStats(gArr, ep.indices);
+			const egtS = computeEpisodeStats(egtArr, ep.indices);
+			const aoaS = computeEpisodeStats(aoaArr, ep.indices);
+			const altS = computeEpisodeStats(result.columnData.altitude_ft, ep.indices);
+			const n1S = computeEpisodeStats(result.columnData.n1_pct, ep.indices);
+			const phase = getDominantStringValue(phaseArr, ep.indices);
+			const gHit = gArr ? countMatchingInEpisode(ep.indices, (i) => Math.abs(Number(gArr[i]) - 1.0) > gDeltaLimit) : 0;
+			const egtHit = egtArr ? countMatchingInEpisode(ep.indices, (i) => Number(egtArr[i]) > egtLimit) : 0;
+			const aoaHit = aoaArr ? countMatchingInEpisode(ep.indices, (i) => Number(aoaArr[i]) > aoaLimit) : 0;
+			const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, "s");
 
 			const peakIndex =
-				egtCount > 0 && gCount === 0 && egtArr
+				egtHit > 0 && gHit === 0 && egtArr
 					? findPeakIndex(ep.indices, (i) => Number(egtArr[i]), ep.peakIndex)
-					: aoaCount > 0 && gCount === 0 && egtCount === 0 && aoaArr
+					: aoaHit > 0 && gHit === 0 && egtHit === 0 && aoaArr
 						? findPeakIndex(ep.indices, (i) => Number(aoaArr[i]), ep.peakIndex)
 						: gArr
 							? findPeakIndex(
 									ep.indices,
-									(i) => {
-										const gv = Number(gArr[i]);
-										const gScore = Number.isFinite(gv)
-											? Math.abs(gv - 1.0) / Math.max(gDeltaLimit, 0.05)
-											: 0;
-										const ev = egtArr ? Number(egtArr[i]) : Number.NaN;
-										const eScore =
-											Number.isFinite(ev) && ev > egtLimit
-												? (ev - egtLimit) / 40.0 + 0.5
-												: 0;
-										return gScore + eScore;
-									},
+									(i) =>
+										Math.abs(Number(gArr[i]) - 1.0) / Math.max(gDeltaLimit, 0.05) +
+										(egtArr && Number(egtArr[i]) > egtLimit ? (Number(egtArr[i]) - egtLimit) / 40 + 0.5 : 0),
 									ep.peakIndex,
 								)
 							: ep.peakIndex;
 
-			const maxDeltaG = gStats
-				? Math.max(Math.abs(gStats.max - 1.0), Math.abs(1.0 - gStats.min))
-				: 0;
-			const gDescription = gStats
-				? gStats.max > gLimit && gStats.min < gLowerLimit
-					? `oscillates between ${gStats.min.toFixed(2)} G and ${gStats.max.toFixed(2)} G (breaching both ${gLowerLimit.toFixed(2)} G lower and ${gLimit.toFixed(2)} G upper bounds)`
-					: gStats.min < gLowerLimit
-						? `drops to ${gStats.min.toFixed(2)} G (below the ${gLowerLimit.toFixed(2)} G negative-gust limit)`
-						: `spikes to ${gStats.max.toFixed(2)} G (above the ${gLimit.toFixed(2)} G upper limit)`
-				: "violates the G-load envelope";
-
-			const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, "s");
-			const phasePrefix = dominantPhase ? `${dominantPhase} · ` : "";
-
 			let categoryId = "anomaly-flag";
 			let severity: InsightSeverity = "warning";
-			let title = `${phasePrefix}Flight Anomaly #${idx + 1}`;
+			let title = `${phase ? `${phase} · ` : ""}Flight Anomaly #${idx + 1}`;
 			let metricBadge = `${ep.pointCount} pts`;
-			let explanation = `${ep.pointCount.toLocaleString()} samples across ${rangeText} triggered the anomaly flag.`;
-			let cause =
-				"Telemetry exceeded configured structural G-load, AoA, or propulsion EGT thresholds.";
-			let recommendation =
-				"Review flight phase context and cross-check airspeed, thrust setting, and vertical speed.";
+			let explanation = `${ep.pointCount.toLocaleString()} samples across ${rangeText} triggered is_anomaly = 1.`;
+			let cause = "Telemetry exceeded structural G-load, AoA, or propulsion EGT limits.";
+			let recommendation = "Cross-check airspeed, thrust setting, and vertical speed.";
 
-			if (gCount > 0 && egtCount > 0 && gStats && egtStats) {
+			if (gHit > 0 && egtHit > 0 && gS && egtS) {
 				categoryId = "compound-excursion";
 				severity = "critical";
-				title = `${dominantPhase ?? "Cruise"} Compound G-Load & EGT Excursion`;
-				metricBadge = `${gStats.max.toFixed(2)} G · ${egtStats.max.toFixed(0)} °C`;
-				explanation = `Across ${rangeText} (${ep.pointCount.toLocaleString()} samples), ${gCount} samples exceeded ±${gLimit.toFixed(2)} G and ${egtCount} samples exceeded ${egtLimit} °C simultaneously.`;
-				cause = `Severe atmospheric shear (${gDescription}) overlapped an EGT thermal surge peaking at ${egtStats.max.toFixed(0)} °C (+${(egtStats.max - egtLimit).toFixed(0)} °C above limit).`;
-				recommendation =
-					"Slow to turbulence penetration speed (Va / M0.76), stabilize thrust manually to trim EGT below limit, and request a flight-level change out of shear.";
-			} else if (egtCount > 0 && egtStats) {
+				title = `${phase ?? "Cruise"} Compound G-Load & EGT Excursion`;
+				metricBadge = `${gS.max.toFixed(2)} G · ${egtS.max.toFixed(0)} °C`;
+				explanation = `Across ${rangeText}, ${gHit} samples exceeded ±${gLimit.toFixed(2)} G and ${egtHit} exceeded ${egtLimit} °C.`;
+				cause = `Severe atmospheric shear overlapped an EGT thermal surge peaking at ${egtS.max.toFixed(0)} °C.`;
+				recommendation = "Slow to Va / M0.76, stabilize thrust manually, and request a flight-level change.";
+			} else if (egtHit > 0 && egtS) {
 				categoryId = "egt-overtemp";
-				const over = egtStats.max - egtLimit;
-				severity = over >= 35 ? "critical" : "warning";
-				title = `${dominantPhase ?? "Engine"} EGT Over-Temperature`;
-				metricBadge = `${egtStats.max.toFixed(0)} °C (+${over.toFixed(0)} °C)`;
-				explanation = `${egtCount.toLocaleString()} samples across ${rangeText} exceeded the ${egtLimit} °C EGT threshold, peaking at ${egtStats.max.toFixed(1)} °C${aoaCount > 0 && aoaStats ? ` (with AoA reaching ${aoaStats.max.toFixed(2)}°)` : ""}.`;
-				cause = `High thrust demand${n1Stats ? ` (up to ${n1Stats.max.toFixed(0)}% N1)` : ""}${dominantPhase === "Takeoff" ? " during dense low-altitude takeoff climb" : ""} elevated turbine exhaust temperatures past continuous margin.`;
-				recommendation =
-					"Reduce thrust from MCT to climb/cruise derate, shed non-essential bleed-air loads, and schedule hot-section borescope inspection if margin exceeded by > 30 °C.";
-			} else if (gCount > 0 && gStats) {
-				const isLanding = dominantPhase === "Landing" || ep.rawStartX >= 2780;
+				severity = egtS.max - egtLimit >= 35 ? "critical" : "warning";
+				title = `${phase ?? "Engine"} EGT Over-Temperature`;
+				metricBadge = `${egtS.max.toFixed(0)} °C (+${(egtS.max - egtLimit).toFixed(0)} °C)`;
+				explanation = `${egtHit.toLocaleString()} samples across ${rangeText} exceeded ${egtLimit} °C, peaking at ${egtS.max.toFixed(1)} °C.`;
+				cause = `High thrust demand${n1S ? ` (${n1S.max.toFixed(0)}% N1)` : ""} elevated exhaust temperatures past continuous margin.`;
+				recommendation = "Reduce thrust to climb/cruise derate and schedule hot-section borescope if > 30 °C over.";
+			} else if (gHit > 0 && gS) {
+				const isLanding = phase === "Landing" || ep.rawStartX >= 2780;
+				const maxDeltaG = Math.max(Math.abs(gS.max - 1.0), Math.abs(1.0 - gS.min));
 				categoryId = isLanding ? "landing-g-spike" : "g-load-turbulence";
 				severity = maxDeltaG >= gDeltaLimit + 0.15 ? "critical" : "warning";
-				title = isLanding
-					? "Landing Flare & Touchdown G-Spike"
-					: gStats.min < gLowerLimit && gStats.max <= gLimit
-						? `${dominantPhase ?? "Cruise"} Unloaded Gust (-ΔG)`
-						: `${dominantPhase ?? "Cruise"} Turbulence G-Load Bust`;
-				const peakDisp =
-					Math.abs(gStats.max - 1.0) >= Math.abs(1.0 - gStats.min)
-						? gStats.max
-						: gStats.min;
+				title = isLanding ? "Landing Flare & Touchdown G-Spike" : `${phase ?? "Cruise"} Turbulence G-Load Bust`;
+				const peakDisp = Math.abs(gS.max - 1.0) >= Math.abs(1.0 - gS.min) ? gS.max : gS.min;
 				metricBadge = `${peakDisp.toFixed(2)} G`;
-				explanation = `${gCount.toLocaleString()} samples across ${rangeText} exited the ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G band; load factor ${gDescription}${aoaCount > 0 && aoaStats ? ` (peak AoA ${aoaStats.max.toFixed(2)}°)` : ""}.`;
-				cause = isLanding
-					? "Firm sink rate on final approach concentrated vertical shock into main landing gear during touchdown and reverse-thrust spool-up."
-					: "Clear-air turbulence wind shear drove rapid vertical acceleration oscillations outside normal structural comfort limits.";
-				recommendation = isLanding
-					? "Initiate flare slightly earlier near 30 ft RA, hold pitch attitude smoothly through touchdown, and inspect landing gear load logs."
-					: "Slow to Va turbulence penetration speed, disengage aggressive altitude-hold autopilot modes if needed, and exit the shear altitude band.";
-			} else if (aoaCount > 0 && aoaStats) {
+				explanation = `${gHit.toLocaleString()} samples across ${rangeText} exited ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G.`;
+				cause = isLanding ? "Firm sink rate on final approach concentrated landing-gear shock loads." : "Clear-air turbulence wind shear drove rapid vertical acceleration oscillations.";
+				recommendation = isLanding ? "Flare earlier near 30 ft RA and inspect main gear load logs." : "Slow to Va turbulence speed and exit shear altitude band.";
+			} else if (aoaHit > 0 && aoaS) {
 				categoryId = "aoa-high-alpha";
-				const overAoa = aoaStats.max - aoaLimit;
-				severity = overAoa >= 0.6 ? "critical" : "warning";
-				title = `${dominantPhase ?? "Flight"} High-Alpha AoA Excursion`;
-				metricBadge = `${aoaStats.max.toFixed(2)}° (+${overAoa.toFixed(2)}°)`;
-				explanation = `${aoaCount.toLocaleString()} samples across ${rangeText} exceeded the ${aoaLimit.toFixed(2)}° AoA limit, peaking at ${aoaStats.max.toFixed(2)}°.`;
-				cause = `Pitch demand during ${dominantPhase ?? "climb/rotation"} increased angle of attack above the ${aoaLimit.toFixed(2)}° protection threshold.`;
-				recommendation =
-					"Lower nose pitch smoothly or add thrust to increase airspeed and restore stall-margin headroom.";
+				severity = aoaS.max - aoaLimit >= 0.6 ? "critical" : "warning";
+				title = `${phase ?? "Flight"} High-Alpha AoA Excursion`;
+				metricBadge = `${aoaS.max.toFixed(2)}° (+${(aoaS.max - aoaLimit).toFixed(2)}°)`;
+				explanation = `${aoaHit.toLocaleString()} samples across ${rangeText} exceeded ${aoaLimit.toFixed(2)}° AoA.`;
+				cause = `Pitch demand during ${phase ?? "flight"} eroded stall-margin headroom.`;
+				recommendation = "Lower nose pitch smoothly or add thrust to restore airspeed margin.";
 			}
 
-			const facts: Array<{ label: string; value: string }> = [
-				{ label: "Samples", value: ep.pointCount.toLocaleString() },
-				{ label: "Window", value: rangeText },
-			];
-			if (dominantPhase) facts.push({ label: "Phase", value: dominantPhase });
-			if (gStats) {
-				facts.push({
-					label: "G-Range",
-					value: `${gStats.min.toFixed(2)}–${gStats.max.toFixed(2)} G`,
-				});
-			}
-			if (egtStats) {
-				facts.push({
-					label: "Peak EGT",
-					value: `${egtStats.max.toFixed(0)} °C`,
-				});
-			}
-			if (aoaStats) {
-				facts.push({
-					label: "Peak AoA",
-					value: `${aoaStats.max.toFixed(2)}°`,
-				});
-			}
-			if (altStats) {
-				facts.push({
-					label: "Altitude",
-					value: `${Math.round(altStats.avg).toLocaleString()} ft`,
-				});
-			}
-
-			return buildEpisodeAlert(ep, categoryDefs, {
+			return buildEpisodeAlert(ep, defs, {
 				id: `aero-alert-${idx}`,
 				categoryId,
 				title,
 				severity,
 				peakIndex,
 				metricBadge,
-				thresholdLabel: `Limits: ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G | EGT ≤ ${egtLimit} °C | AoA ≤ ${aoaLimit.toFixed(2)}°`,
-				telemetryFacts: facts,
+				thresholdLabel: `|G-1| > ${gDeltaLimit.toFixed(2)} | EGT > ${egtLimit} °C | AoA > ${aoaLimit.toFixed(2)}°`,
+				telemetryFacts: compactFacts([
+					["Samples", ep.pointCount.toLocaleString()],
+					["Window", rangeText],
+					["Phase", phase],
+					["G-Range", gS ? `${gS.min.toFixed(2)}–${gS.max.toFixed(2)} G` : null],
+					["Peak EGT", egtS ? `${egtS.max.toFixed(0)} °C` : null],
+					["Peak AoA", aoaS ? `${aoaS.max.toFixed(2)}°` : null],
+					["Altitude", altS ? `${Math.round(altS.avg).toLocaleString()} ft` : null],
+				]),
 				explanation,
 				cause,
 				recommendation,
 			});
 		});
 
-		return assembleAlertReport(
-			"Flight Anomaly Alerts",
-			`Flagged when |g_force − 1.0| > ${gDeltaLimit.toFixed(2)} G (${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G band) OR egt_c > ${egtLimit} °C OR aoa_deg > ${aoaLimit.toFixed(2)}°`,
-			categoryDefs,
-			categoryOrder,
-			alerts,
-		);
+		return assembleAlertReport("Aerospace Flight Alerts", `Flagged when |g_force - 1| > ${gDeltaLimit.toFixed(2)} G, egt_c > ${egtLimit} °C, or aoa_deg > ${aoaLimit.toFixed(2)}°`, defs, order, alerts);
 	},
 };

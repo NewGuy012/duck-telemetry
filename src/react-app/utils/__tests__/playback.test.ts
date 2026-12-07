@@ -74,6 +74,7 @@ describe("Telemetry Playback Timeline", () => {
 		expect(formatPlaybackClock(24.34)).toBe("00:24.3");
 		expect(formatPlaybackClock(65.8)).toBe("01:05.8");
 		expect(formatPlaybackClock(5000)).toBe("1:23:20.0");
+		expect(formatPlaybackClock(152.4, "T+")).toBe("T+02:32.4");
 		expect([...PLAYBACK_SPEEDS]).toEqual([1, 5, 10, 25, 50, 100]);
 	});
 });
