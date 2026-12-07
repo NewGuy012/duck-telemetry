@@ -142,10 +142,10 @@ function drawPinBadge(
 	isDark: boolean,
 ): void {
 	ctx.save();
-	drawCircle(ctx, px, py, 6.5, isDark ? "#000000" : "#ffffff", color, 2);
+	drawCircle(ctx, px, py, 6.5, isDark ? "#0b101b" : "#ffffff", color, 2);
 	drawCircle(ctx, px, py, 2.5, color);
 	drawCanvasPill(ctx, px, py - 22, label, {
-		fill: isDark ? "rgba(0, 0, 0, 0.92)" : "rgba(255, 255, 255, 0.95)",
+		fill: isDark ? "rgba(11, 16, 27, 0.94)" : "rgba(255, 255, 255, 0.95)",
 		stroke: color,
 		textColor: isDark ? "#ffffff" : "#090d14",
 		align: "center",
@@ -435,15 +435,15 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				if (gap < Math.max(spanX, spanY) * 0.08) ctx.closePath();
 			}
 			ctx.strokeStyle = sliceInfo.isSliced
-				? isDark ? "rgba(100,116,139,0.28)" : "rgba(148,163,184,0.45)"
-				: isDark ? "rgba(255,255,255,0.09)" : "rgba(203,213,225,0.9)";
+				? isDark ? "rgba(148,163,184,0.34)" : "rgba(148,163,184,0.45)"
+				: isDark ? "rgba(148,163,184,0.16)" : "rgba(203,213,225,0.9)";
 			ctx.lineWidth = sliceInfo.isSliced ? 4.5 : 7;
 			ctx.lineCap = "round";
 			ctx.lineJoin = "round";
 			ctx.stroke();
 
 			if (sliceInfo.isSliced && tracePolyline(ctx, xArr, yArr, n, stride, transform, isInSlice)) {
-				ctx.strokeStyle = isDark ? "rgba(7,9,14,0.95)" : "rgba(226,232,240,0.95)";
+				ctx.strokeStyle = isDark ? "rgba(11,16,27,0.95)" : "rgba(226,232,240,0.95)";
 				ctx.lineWidth = 7.5;
 				ctx.stroke();
 			}
@@ -484,7 +484,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			const startY = Number(yArr[0]);
 			if (Number.isFinite(startX) && Number.isFinite(startY)) {
 				const startPt = projectPoint(startX, startY, transform);
-				drawCircle(ctx, startPt.px, startPt.py, 5.5, isDark ? "#000000" : "#ffffff");
+				drawCircle(ctx, startPt.px, startPt.py, 5.5, isDark ? "#0b101b" : "#ffffff");
 				drawCircle(ctx, startPt.px, startPt.py, 3.5, isDark ? "#ffffff" : "#090d14");
 			}
 

@@ -6,17 +6,17 @@
 		color-scheme: dark;
 		--font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 		--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-		/* SpaceX Mission Control Obsidian palette */
-		--color-slate-950: #000000;
-		--color-slate-900: #07090e;
-		--color-slate-800: #181d27;
-		--color-slate-700: #293140;
-		--color-slate-600: #4b5566;
-		--color-slate-500: #6c7789;
-		--color-slate-400: #939eae;
-		--color-slate-300: #c7d0dc;
+		/* Mission Control Obsidian palette — layered deep slate with clear surface contrast */
+		--color-slate-950: #0b101b;
+		--color-slate-900: #131b2b;
+		--color-slate-800: #222e44;
+		--color-slate-700: #35445f;
+		--color-slate-600: #556681;
+		--color-slate-500: #7a8ba5;
+		--color-slate-400: #a0b0c6;
+		--color-slate-300: #cbd5e1;
 		--color-slate-200: #e2e8f0;
-		--color-slate-100: #f4f7fb;
+		--color-slate-100: #f1f5f9;
 		--color-slate-50: #ffffff;
 	}
 
@@ -69,12 +69,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-	background: rgba(148, 163, 184, 0.25);
+	background: rgba(148, 163, 184, 0.35);
 	border-radius: 1px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-	background: rgba(148, 163, 184, 0.45);
+	background: rgba(148, 163, 184, 0.55);
 }
 
 /* Precision instrument slider rail */

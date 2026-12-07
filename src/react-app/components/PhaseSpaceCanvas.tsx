@@ -277,11 +277,11 @@ export const PhaseSpaceCanvas = forwardRef<PhaseSpaceCanvasHandle, PhaseSpaceCan
 
 			// Plot frame & ticks.
 			ctx.save();
-			ctx.strokeStyle = isDark ? "rgba(255,255,255,0.12)" : "rgba(9,13,20,0.16)";
+			ctx.strokeStyle = isDark ? "rgba(148,163,184,0.24)" : "rgba(9,13,20,0.16)";
 			ctx.lineWidth = 1;
 			ctx.strokeRect(plotLeft + 0.5, plotTop + 0.5, plotWidth, plotHeight);
 
-			ctx.fillStyle = isDark ? "#6c7789" : "#5a667a";
+			ctx.fillStyle = isDark ? "#8b9cb5" : "#5a667a";
 			ctx.font = "10px ui-monospace, monospace";
 			const ticks = 4;
 			for (let t = 0; t <= ticks; t++) {
@@ -295,7 +295,7 @@ export const PhaseSpaceCanvas = forwardRef<PhaseSpaceCanvasHandle, PhaseSpaceCan
 				ctx.textBaseline = "top";
 				ctx.fillText(formatAxisTick(minX + f * (maxX - minX), maxX - minX), gx, plotTop + plotHeight + 4);
 			}
-			ctx.fillStyle = isDark ? "#939eae" : "#475366";
+			ctx.fillStyle = isDark ? "#a0b0c6" : "#475366";
 			ctx.textAlign = "center";
 			ctx.fillText(`${config.xLabel} (${config.xUnit})`, plotLeft + plotWidth / 2, plotTop + plotHeight + 17);
 			ctx.textAlign = "left";

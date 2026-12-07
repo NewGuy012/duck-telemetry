@@ -116,7 +116,7 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 						if (phaseDotRef.current) {
 							phaseDotRef.current.style.backgroundColor = rawPhase
 								? (regime?.colors[rawPhase] ?? accentColor)
-								: "#4b5566";
+								: "#64748b";
 						}
 					}
 					if (hud.alertColumn && beaconRef.current) {

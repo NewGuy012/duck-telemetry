@@ -70,13 +70,13 @@ export function CollapsiblePanel({
 		<Tag
 			aria-labelledby={as === "section" ? titleId : undefined}
 			style={style}
-			className={`${className} rounded-xs border border-slate-800 bg-slate-900/70 ${overflowVisible ? "" : "overflow-hidden"}`}
+			className={`${className} rounded-xs border border-slate-700/75 bg-slate-900 ${overflowVisible ? "" : "overflow-hidden"}`}
 		>
 			<div
 				title={headerTitleAttr}
 				style={{ borderLeftColor: accentColor }}
 				className={`shrink-0 border-l-2 bg-slate-900 px-3 py-1.5 flex flex-col gap-1.5 select-none ${
-					isOpen ? "border-b border-b-slate-800" : ""
+					isOpen ? "border-b border-b-slate-700/70" : ""
 				}`}
 			>
 				<div className="flex flex-nowrap items-start justify-between gap-2.5">

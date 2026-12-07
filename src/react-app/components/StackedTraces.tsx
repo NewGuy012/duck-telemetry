@@ -314,7 +314,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					const yVal = Number(queryResult.columnData[panel.trace.column]?.[hoverIdx]);
 					if (!Number.isFinite(yVal)) continue;
 					const py = clamp(panel.top + (1 - (yVal - panel.yMin) / Math.max(panel.yMax - panel.yMin, 1e-6)) * panel.height, panel.top, panel.top + panel.height);
-					ctx.fillStyle = isDark ? "#000000" : "#ffffff";
+					ctx.fillStyle = isDark ? "#0b101b" : "#ffffff";
 					ctx.beginPath();
 					ctx.arc(px, py, 4, 0, Math.PI * 2);
 					ctx.fill();
@@ -325,8 +325,8 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 
 					if (pointerY === null && layout.plotWidth > 180) {
 						drawCanvasPill(ctx, layout.plotRight - 4, panel.top + 3, `${yVal.toFixed(2)}${panel.trace.unit ? ` ${panel.trace.unit}` : ""}`, {
-							fill: isDark ? "rgba(0, 0, 0, 0.88)" : "rgba(255, 255, 255, 0.92)",
-							stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(148, 163, 184, 0.85)",
+							fill: isDark ? "rgba(11, 16, 27, 0.9)" : "rgba(255, 255, 255, 0.92)",
+							stroke: isDark ? "rgba(148, 163, 184, 0.3)" : "rgba(148, 163, 184, 0.85)",
 							textColor: isDark ? "#ffffff" : "#090d14",
 							align: "right",
 						});
@@ -335,8 +335,8 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 
 				if (pointerY === null) {
 					drawCanvasPill(ctx, px, Math.max(2, topY - 18), `${xVal.toFixed(1)} ${xUnit}`, {
-						fill: isDark ? "rgba(0, 0, 0, 0.94)" : "rgba(255, 255, 255, 0.96)",
-						stroke: isDark ? "#4b5566" : "#94a3b8",
+						fill: isDark ? "rgba(11, 16, 27, 0.95)" : "rgba(255, 255, 255, 0.96)",
+						stroke: isDark ? "#64748b" : "#94a3b8",
 						textColor: isDark ? "#ffffff" : "#090d14",
 						align: "center",
 						clampMinX: layout.plotLeft,
@@ -385,11 +385,11 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 
 			const isDark = theme === "dark";
 			const fontScale = fontSize === "sm" ? 0.9 : fontSize === "lg" ? 1.12 : 1;
-			const titleColor = isDark ? "#e2e8f0" : "#171e2b";
-			const axisLineColor = isDark ? "rgba(255,255,255,0.14)" : "rgba(148,163,184,0.75)";
-			const axisLabelColor = isDark ? "#939eae" : "#475366";
-			const yLabelColor = isDark ? "#6c7789" : "#475366";
-			const splitLineColor = isDark ? "rgba(255,255,255,0.055)" : "rgba(203,213,225,0.65)";
+			const titleColor = isDark ? "#f1f5f9" : "#171e2b";
+			const axisLineColor = isDark ? "rgba(148,163,184,0.28)" : "rgba(148,163,184,0.75)";
+			const axisLabelColor = isDark ? "#a0b0c6" : "#475366";
+			const yLabelColor = isDark ? "#8b9cb5" : "#475366";
+			const splitLineColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(203,213,225,0.65)";
 
 			// Precompute contiguous regime bands inside visible range for sorted series.
 			const regimeBands: Array<{ leftPx: number; widthPx: number; label: string; color: string }> = [];

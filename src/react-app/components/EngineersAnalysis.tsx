@@ -31,7 +31,7 @@ interface EngineersAnalysisProps {
 }
 
 const KPI_TONE_STYLE: Record<KpiTone, { cardClass: string; valueClass: string }> = {
-	neutral: { cardClass: "border-slate-800 bg-slate-900/75", valueClass: "text-slate-50" },
+	neutral: { cardClass: "border-slate-700/70 bg-slate-900/90", valueClass: "text-slate-50" },
 	positive: { cardClass: "border-emerald-500/35 bg-emerald-500/10", valueClass: "text-emerald-600 dark:text-emerald-300" },
 	warning: { cardClass: "border-amber-500/35 bg-amber-500/10", valueClass: "text-amber-600 dark:text-amber-300" },
 	critical: { cardClass: "border-rose-500/40 bg-rose-500/10", valueClass: "text-rose-600 dark:text-rose-300" },
@@ -147,7 +147,7 @@ export function EngineersAnalysis({
 								onMouseLeave={() => onHoverIndex(null)}
 								style={isActive ? { borderColor: accentColor, backgroundColor: `${accentColor}12` } : undefined}
 								className={`w-full text-left rounded-xs border p-2.5 transition-colors cursor-pointer flex flex-col gap-1.5 ${
-									isActive ? "" : "border-slate-800 bg-slate-900/70 hover:border-slate-700 hover:bg-slate-900"
+									isActive ? "" : "border-slate-700/70 bg-slate-900/85 hover:border-slate-600 hover:bg-slate-900"
 								}`}
 							>
 								<div className="flex flex-wrap items-center justify-between gap-1.5">

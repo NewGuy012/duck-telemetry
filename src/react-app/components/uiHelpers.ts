@@ -185,7 +185,7 @@ export function drawGrid2D(
 	step = 48,
 ): void {
 	ctx.save();
-	ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(9, 13, 20, 0.055)";
+	ctx.strokeStyle = isDark ? "rgba(148, 163, 184, 0.09)" : "rgba(9, 13, 20, 0.055)";
 	ctx.lineWidth = 1;
 	ctx.beginPath();
 	for (let gx = step; gx < width; gx += step) {
