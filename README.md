@@ -37,10 +37,10 @@
 
 ## Key Features
 
-- **Hardened In-Browser DuckDB Engine:** Executes analytical SQL inside a Blob Web Worker via version-pinned jsDelivr Wasm bundles (`duckdb-base.wasm`), with fail-closed `enable_external_access = false`, extension lockdown, 15s query timeout/reset, 250k-row memory guard, 32 KiB SQL length cap, safe Arrow `DECIMAL`/`BigInt` decoding, prototype-safe result maps, single-pass read-only SQL/`EXPLAIN`/`SUMMARIZE` validation, and version-pinned CSP/COOP/CORP/HSTS headers in [`public/_headers`](public/_headers).
-- **Zero-Dependency SpaceX Mission Control Canvas 2D UI:** Synchronized dual-layer `<canvas>` Spatial View with **`Trajectory` | `Envelope` | `Split`** phase-space projections (Flight Envelope, G–G Friction Circle, V–n Envelope, I–V Voltage Sag) and 60-sample playback comet tail, Stacked Traces with categorical phase/regime bands and live slider threshold guides, and an embedded 60fps Mission Telemetry HUD (`T+` clock, phase pill, live gauges, `NOMINAL`/alert beacon).
-- **Dual-Target SQL Workbench, Engineer's Analysis & Alerts:** Slice-aware KPIs, POIs, categorized Alert inspection modal, plus a 5-tab DuckDB Workbench (`Live SQL`, paginated `Results`, `SUMMARIZE`, `Schema`, `EXPLAIN`) with per-cartridge SQL Cookbook Presets and auto-plotting of newly computed custom SQL numeric columns.
-- **Customizable Workbench:** Collapsible panels, SpaceX Obsidian Dark & Cleanroom Light themes, Compact/Default/Large typography scaling, and 6 scientific spatial colormaps persisted in `localStorage`.
+- **Hardened DuckDB-Wasm Engine:** Sandboxed Web Worker SQL with read-only validation, external-access lockdown, 15s timeouts, 250k-row caps, and strict CSP/COOP headers ([`public/_headers`](public/_headers)).
+- **Mission Control Canvas 2D UI:** Synchronized spatial & phase-space views (`Trajectory` | `Envelope` | `Split`), stacked traces with threshold guides, and a real-time playback HUD.
+- **SQL Workbench & Diagnostics:** 5-tab DuckDB inspector (`Live SQL`, `Results`, `SUMMARIZE`, `Schema`, `EXPLAIN`) with cookbook presets, custom-column auto-plotting, slice KPIs, POIs, and categorized alerts.
+- **Customizable Workbench:** Collapsible panels, Obsidian Dark & Cleanroom Light themes, 3 font scales, and 6 scientific colormaps saved in `localStorage`.
 
 ## Quick Start
 
