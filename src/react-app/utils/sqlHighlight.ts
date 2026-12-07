@@ -24,11 +24,12 @@ const SQL_FUNCTIONS = new Set(
 	),
 );
 
-const READ_ONLY_KEYWORDS = new Set(
-	"SELECT WITH VALUES FROM TABLE EXPLAIN DESCRIBE DESC SHOW SUMMARIZE".split(
-		" ",
-	),
+const INNER_READ_ONLY_KEYWORDS = new Set(
+	"SELECT WITH VALUES FROM TABLE DESCRIBE DESC SHOW SUMMARIZE".split(" "),
 );
+
+export const READ_ONLY_SQL_ERROR =
+	"Custom SQL allows a single read-only query (SELECT, WITH, VALUES, EXPLAIN, DESCRIBE, SHOW, SUMMARIZE).";
 
 const TOKEN_CLASSES: Record<SqlTokenType, string> = {
 	keyword: "text-cyan-700 dark:text-cyan-300 font-medium",
@@ -40,130 +41,229 @@ const TOKEN_CLASSES: Record<SqlTokenType, string> = {
 	plain: "text-slate-200",
 };
 
-const TOKEN_REGEX =
-	/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b|;|[(),.+\-*/=<>!]+|\s+/g;
+const isWordStart = (ch: string) =>
+	(ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || ch === "_";
+const isDigit = (ch: string) => ch >= "0" && ch <= "9";
+const isWordChar = (ch: string) => isWordStart(ch) || isDigit(ch);
+const isSpace = (ch: string) =>
+	ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f";
+const isOperator = (ch: string) => "(),.+-*/=<>!".includes(ch);
 
-export function tokenizeSql(sql: string): SqlToken[] {
+function matchDollarTagEnd(sql: string, start: number): number {
+	let j = start + 1;
+	if (j < sql.length && isWordStart(sql[j])) {
+		j++;
+		while (j < sql.length && isWordChar(sql[j])) j++;
+	}
+	return j < sql.length && sql[j] === "$" ? j + 1 : -1;
+}
+
+function scanSql(sql: string): { tokens: SqlToken[]; unterminated: boolean } {
 	const tokens: SqlToken[] = [];
-	let lastIndex = 0;
+	const n = sql.length;
+	let i = 0;
+	let unterminated = false;
 
-	for (const match of sql.matchAll(TOKEN_REGEX)) {
-		const idx = match.index ?? 0;
-		if (idx > lastIndex) {
-			tokens.push({ type: "plain", text: sql.slice(lastIndex, idx) });
+	while (i < n) {
+		const ch = sql[i];
+
+		if (isSpace(ch)) {
+			const start = i++;
+			while (i < n && isSpace(sql[i])) i++;
+			tokens.push({ type: "plain", text: sql.slice(start, i) });
+			continue;
 		}
-		const text = match[0];
-		lastIndex = idx + text.length;
 
-		if (text.startsWith("--") || text.startsWith("/*")) {
-			tokens.push({ type: "comment", text });
-		} else if (text.startsWith("'")) {
-			tokens.push({ type: "string", text });
-		} else if (text.startsWith('"') || /^\s+$/.test(text)) {
-			tokens.push({ type: "plain", text });
-		} else if (/^\d/.test(text)) {
-			tokens.push({ type: "number", text });
-		} else if (/^[A-Za-z_]/.test(text)) {
+		if (ch === "-" && sql[i + 1] === "-") {
+			const start = i;
+			i += 2;
+			while (i < n && sql[i] !== "\n") i++;
+			tokens.push({ type: "comment", text: sql.slice(start, i) });
+			continue;
+		}
+
+		if (ch === "/" && sql[i + 1] === "*") {
+			const start = i;
+			i += 2;
+			let depth = 1;
+			while (i < n && depth > 0) {
+				if (sql[i] === "/" && sql[i + 1] === "*") {
+					depth++;
+					i += 2;
+				} else if (sql[i] === "*" && sql[i + 1] === "/") {
+					depth--;
+					i += 2;
+				} else {
+					i++;
+				}
+			}
+			if (depth > 0) unterminated = true;
+			tokens.push({ type: "comment", text: sql.slice(start, i) });
+			continue;
+		}
+
+		if (ch === "'" || ch === '"') {
+			const start = i++;
+			let closed = false;
+			while (i < n) {
+				if (sql[i] === ch) {
+					if (sql[i + 1] === ch) {
+						i += 2;
+					} else {
+						i++;
+						closed = true;
+						break;
+					}
+				} else {
+					i++;
+				}
+			}
+			if (!closed) unterminated = true;
+			tokens.push({
+				type: ch === "'" ? "string" : "plain",
+				text: sql.slice(start, i),
+			});
+			continue;
+		}
+
+		if (ch === "$") {
+			const tagEnd = matchDollarTagEnd(sql, i);
+			if (tagEnd !== -1) {
+				const tag = sql.slice(i, tagEnd);
+				const closeIdx = sql.indexOf(tag, tagEnd);
+				const end = closeIdx === -1 ? n : closeIdx + tag.length;
+				if (closeIdx === -1) unterminated = true;
+				tokens.push({ type: "string", text: sql.slice(i, end) });
+				i = end;
+				continue;
+			}
+		}
+
+		if (isDigit(ch)) {
+			const start = i++;
+			while (i < n && isDigit(sql[i])) i++;
+			if (sql[i] === "." && i + 1 < n && isDigit(sql[i + 1])) {
+				i += 2;
+				while (i < n && isDigit(sql[i])) i++;
+			}
+			tokens.push({ type: "number", text: sql.slice(start, i) });
+			continue;
+		}
+
+		if (isWordStart(ch)) {
+			const start = i++;
+			while (i < n && isWordChar(sql[i])) i++;
+			const text = sql.slice(start, i);
 			const upper = text.toUpperCase();
-			const type = SQL_KEYWORDS.has(upper)
+			const type: SqlTokenType = SQL_KEYWORDS.has(upper)
 				? "keyword"
 				: SQL_FUNCTIONS.has(upper)
 					? "function"
 					: "plain";
 			tokens.push({ type, text });
-		} else {
-			tokens.push({ type: "operator", text });
+			continue;
 		}
+
+		if (ch === ";") {
+			tokens.push({ type: "operator", text: ";" });
+			i++;
+			continue;
+		}
+
+		if (isOperator(ch)) {
+			const start = i++;
+			while (i < n && isOperator(sql[i])) i++;
+			tokens.push({ type: "operator", text: sql.slice(start, i) });
+			continue;
+		}
+
+		tokens.push({ type: "plain", text: ch });
+		i++;
 	}
 
-	if (lastIndex < sql.length) {
-		tokens.push({ type: "plain", text: sql.slice(lastIndex) });
-	}
-	return tokens;
+	return { tokens, unterminated };
+}
+
+export function tokenizeSql(sql: string): SqlToken[] {
+	return scanSql(sql).tokens;
 }
 
 export function getTokenClassName(type: SqlTokenType): string {
 	return TOKEN_CLASSES[type];
 }
 
-function getSignificantTokens(sql: string): SqlToken[] {
-	return tokenizeSql(sql).filter(
-		(t) => t.type !== "comment" && !(t.type === "plain" && /^\s+$/.test(t.text)),
-	);
-}
-
-/** Validates a single SQL statement and strips trailing semicolons. */
-export function validateSingleStatement(sql: string): string {
-	const tokens = getSignificantTokens(sql);
-	if (tokens.length === 0) {
-		throw new Error("SQL query cannot be empty.");
+function parseSingleReadOnly(sql: string): {
+	cleaned: string;
+	firstKeyword: string;
+} {
+	const { tokens, unterminated } = scanSql(sql);
+	if (unterminated) {
+		throw new Error("Unterminated SQL string or comment.");
 	}
 
-	let sawTerminator = false;
-	let hasCode = false;
-	for (const tok of tokens) {
-		if (tok.type === "operator" && tok.text === ";") {
-			sawTerminator = true;
+	const significant: SqlToken[] = [];
+	let terminatorIdx = -1;
+
+	for (let idx = 0; idx < tokens.length; idx++) {
+		const tok = tokens[idx];
+		if (tok.type === "comment" || (tok.type === "plain" && /^\s+$/.test(tok.text))) {
 			continue;
 		}
-		if (sawTerminator) {
+		if (tok.type === "operator" && tok.text === ";") {
+			if (terminatorIdx === -1) terminatorIdx = idx;
+			continue;
+		}
+		if (terminatorIdx !== -1) {
 			throw new Error("Multiple SQL statements are not allowed.");
 		}
-		hasCode = true;
+		significant.push(tok);
 	}
 
-	if (!hasCode) {
+	if (significant.length === 0) {
 		throw new Error("SQL query cannot be empty.");
 	}
 
-	// Strip trailing semicolons and trailing comments/whitespace cleanly.
-	const allTokens = tokenizeSql(sql);
-	let end = allTokens.length;
-	while (end > 0) {
-		const t = allTokens[end - 1];
-		if (
-			(t.type === "plain" && /^\s+$/.test(t.text)) ||
-			(t.type === "operator" && t.text === ";")
-		) {
-			end--;
-		} else {
-			break;
-		}
-	}
-	return allTokens
-		.slice(0, end)
-		.map((t) => t.text)
-		.join("")
-		.trim();
-}
-
-/** Ensures Custom SQL is a single read-only query. */
-export function isReadOnlyStatement(sql: string): boolean {
-	try {
-		validateSingleStatement(sql);
-	} catch {
-		return false;
-	}
-	const tokens = getSignificantTokens(sql);
 	let i = 0;
-	while (i < tokens.length && tokens[i].text === "(") i++;
-	const first = tokens[i]?.text.toUpperCase();
-	if (!first || !READ_ONLY_KEYWORDS.has(first)) return false;
+	while (i < significant.length && significant[i].text === "(") i++;
+	const first = significant[i]?.text.toUpperCase();
 
 	if (first === "EXPLAIN") {
 		let j = i + 1;
-		if (tokens[j]?.text.toUpperCase() === "ANALYZE") j++;
-		while (j < tokens.length && tokens[j].text === "(") j++;
-		const inner = tokens[j]?.text.toUpperCase();
-		return Boolean(inner && READ_ONLY_KEYWORDS.has(inner));
+		while (j < significant.length && significant[j].text === "(") j++;
+		const inner = significant[j]?.text.toUpperCase();
+		if (!inner || !INNER_READ_ONLY_KEYWORDS.has(inner)) {
+			throw new Error(READ_ONLY_SQL_ERROR);
+		}
+	} else if (!first || !INNER_READ_ONLY_KEYWORDS.has(first)) {
+		throw new Error(READ_ONLY_SQL_ERROR);
 	}
 
-	return true;
+	const endIdx = terminatorIdx === -1 ? tokens.length : terminatorIdx;
+	const cleaned = tokens
+		.slice(0, endIdx)
+		.map((t) => t.text)
+		.join("")
+		.trim();
+	return { cleaned, firstKeyword: first };
 }
 
-/** Validates a single statement and prefixes EXPLAIN unless already present. */
+/** Validates a single read-only SQL query and strips trailing semicolons. */
+export function assertReadOnlyStatement(sql: string): string {
+	return parseSingleReadOnly(sql).cleaned;
+}
+
+/** Returns true iff `sql` is a single read-only statement. */
+export function isReadOnlyStatement(sql: string): boolean {
+	try {
+		parseSingleReadOnly(sql);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Validates a single read-only statement and prefixes EXPLAIN unless already present. */
 export function prepareExplainSql(sql: string): string {
-	const cleaned = validateSingleStatement(sql);
-	const first = getSignificantTokens(cleaned)[0]?.text.toUpperCase();
-	return first === "EXPLAIN" ? cleaned : `EXPLAIN ${cleaned}`;
+	const { cleaned, firstKeyword } = parseSingleReadOnly(sql);
+	return firstKeyword === "EXPLAIN" ? cleaned : `EXPLAIN ${cleaned}`;
 }
