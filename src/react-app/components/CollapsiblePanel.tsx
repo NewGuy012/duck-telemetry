@@ -44,25 +44,18 @@ export function CollapsiblePanel({
 }: CollapsiblePanelProps) {
 	const Tag = as;
 	const headerWrapClass = inlineHeader ? "flex-nowrap" : "flex-wrap";
-	const headerLeftClass = `flex ${
-		inlineHeader ? "flex-wrap sm:flex-nowrap flex-1" : "flex-wrap flex-auto"
-	} items-center gap-x-2 min-w-0`;
+	const headerLeftClass = `flex ${inlineHeader ? "flex-wrap sm:flex-nowrap flex-1" : "flex-wrap flex-auto"} items-center gap-x-2 min-w-0`;
 	const headingContent = (
 		<>
 			<span className="inline-flex items-center gap-1.5 shrink-0">
 				<Icon className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
-				<span
-					className="text-[10px] font-semibold uppercase tracking-wider"
-					style={{ color: accentColor }}
-				>
+				<span className="text-[10px] font-mono font-semibold uppercase tracking-[0.14em]" style={{ color: accentColor }}>
 					{eyebrow}
 				</span>
 			</span>
 			<h2
 				id={titleId}
-				className={`text-xs font-semibold text-slate-100 leading-snug ${
-					clickableHeader ? "group-hover:text-white transition-colors" : ""
-				}`}
+				className={`text-xs font-semibold tracking-tight text-slate-100 leading-snug ${clickableHeader ? "group-hover:text-white transition-colors" : ""}`}
 			>
 				{title}
 			</h2>
@@ -74,48 +67,34 @@ export function CollapsiblePanel({
 		<Tag
 			aria-labelledby={as === "section" ? titleId : undefined}
 			style={style}
-			className={`${className} rounded-xl border border-slate-800/90 bg-slate-900/45 ${
-				overflowVisible ? "" : "overflow-hidden"
-			}`}
+			className={`${className} rounded-xs border border-slate-800 bg-slate-900/70 ${overflowVisible ? "" : "overflow-hidden"}`}
 		>
 			<div
 				title={headerTitleAttr}
-				className={`shrink-0 bg-slate-900/60 px-3.5 py-2 flex ${headerWrapClass} items-center justify-between gap-x-3 gap-y-1.5 select-none ${
-					isOpen ? "border-b border-slate-800/80" : ""
-				} ${overflowVisible ? (isOpen ? "rounded-t-xl" : "rounded-xl") : ""}`}
+				style={{ borderLeftColor: accentColor }}
+				className={`shrink-0 border-l-2 bg-slate-900 px-3 py-1.5 flex ${headerWrapClass} items-center justify-between gap-x-3 gap-y-1.5 select-none ${
+					isOpen ? "border-b border-b-slate-800" : ""
+				}`}
 			>
 				{clickableHeader ? (
-					<button
-						type="button"
-						onClick={onToggleOpen}
-						aria-expanded={isOpen}
-						className={`${headerLeftClass} gap-y-1 text-left cursor-pointer group`}
-					>
+					<button type="button" onClick={onToggleOpen} aria-expanded={isOpen} className={`${headerLeftClass} gap-y-1 text-left cursor-pointer group`}>
 						{headingContent}
 					</button>
 				) : (
-					<div className={`${headerLeftClass} gap-y-0.5`}>
-						{headingContent}
-					</div>
+					<div className={`${headerLeftClass} gap-y-0.5`}>{headingContent}</div>
 				)}
 
-				<div
-					className={`ml-auto flex ${headerWrapClass} items-center justify-end gap-1.5 shrink-0 max-w-full`}
-				>
+				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
 					{actions}
 					<button
 						type="button"
 						onClick={onToggleOpen}
 						aria-expanded={isOpen}
 						aria-label={isOpen ? `Collapse ${toggleLabel}` : `Expand ${toggleLabel}`}
-						className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+						className="inline-flex items-center gap-1 rounded-xs border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
 					>
 						<span>{isOpen ? "Hide" : "Show"}</span>
-						<ChevronDown
-							className={`h-3 w-3 transition-transform duration-150 ${
-								isOpen ? "rotate-180" : ""
-							}`}
-						/>
+						<ChevronDown className={`h-3 w-3 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`} />
 					</button>
 				</div>
 			</div>
