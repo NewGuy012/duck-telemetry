@@ -1,26 +1,54 @@
-import { createContext, useContext } from "react";
-import type { QueryResult } from "../types/telemetry";
+import { useEffect, useState } from "react";
+import type { EngineStatus } from "../types/telemetry";
+import {
+	ensureCartridgeInit,
+	getDuckDBEngine,
+	runDuckDBExplain,
+	runDuckDBQuery,
+} from "./duckdb";
 
-export type EngineStatus = "loading" | "ready" | "error";
+export function useDuckDB() {
+	const [status, setStatus] = useState<EngineStatus>("loading");
+	const [version, setVersion] = useState<string | null>(null);
+	const [versionTimingMs, setVersionTimingMs] = useState<number | null>(null);
+	const [initError, setInitError] = useState<string | null>(null);
 
-export interface DuckDBContextValue {
-	status: EngineStatus;
-	version: string | null;
-	versionTimingMs: number | null;
-	initError: string | null;
-	ensureCartridgeInit: (cartridgeId: string, initSql: string) => Promise<void>;
-	executeQuery: (sql: string) => Promise<QueryResult>;
-	explainQuery: (
-		sql: string,
-	) => Promise<{ plan: string; executionTimeMs: number }>;
-}
+	useEffect(() => {
+		let cancelled = false;
 
-export const DuckDBContext = createContext<DuckDBContextValue | null>(null);
+		async function boot() {
+			try {
+				await getDuckDBEngine();
+				const res = await runDuckDBQuery("SELECT version() AS version");
+				if (cancelled) return;
+				const rawVersion = res.columnData.version?.[0];
+				setVersion(rawVersion ? String(rawVersion) : "DuckDB-Wasm");
+				setVersionTimingMs(res.executionTimeMs);
+				setStatus("ready");
+			} catch (err) {
+				if (cancelled) return;
+				setInitError(
+					err instanceof Error
+						? err.message
+						: "Failed to initialize DuckDB-Wasm",
+				);
+				setStatus("error");
+			}
+		}
 
-export function useDuckDB(): DuckDBContextValue {
-	const ctx = useContext(DuckDBContext);
-	if (!ctx) {
-		throw new Error("useDuckDB must be used within a DuckDBProvider");
-	}
-	return ctx;
+		void boot();
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
+	return {
+		status,
+		version,
+		versionTimingMs,
+		initError,
+		ensureCartridgeInit,
+		executeQuery: runDuckDBQuery,
+		explainQuery: runDuckDBExplain,
+	};
 }

@@ -33,6 +33,7 @@ import {
 } from "../utils/colorScales";
 import {
 	clamp,
+	countFlaggedRows,
 	FULL_SLICE,
 	getAxisBounds,
 	isSliceActive,
@@ -41,6 +42,12 @@ import {
 	type SliceWindow,
 } from "../utils/slice";
 import { CollapsiblePanel } from "./CollapsiblePanel";
+import {
+	drawCanvasPill,
+	sizeCanvasPair,
+	useElementSize,
+	useEscapeKey,
+} from "./uiHelpers";
 
 export interface SpatialCanvasHandle {
 	setHoverIndex: (index: number | null) => void;
@@ -149,24 +156,12 @@ function drawPinBadge(
 	ctx.save();
 	drawCircle(ctx, px, py, 7, isDark ? "#020617" : "#ffffff", color, 2);
 	drawCircle(ctx, px, py, 3, color);
-
-	ctx.font = "600 10px ui-monospace, monospace";
-	const pillW = ctx.measureText(label).width + 10;
-	const pillX = px - pillW / 2;
-	const pillY = py - 24;
-
-	ctx.fillStyle = isDark ? "rgba(2, 6, 23, 0.92)" : "rgba(255, 255, 255, 0.95)";
-	ctx.strokeStyle = color;
-	ctx.lineWidth = 1;
-	ctx.beginPath();
-	ctx.roundRect(pillX, pillY, pillW, 15, 4);
-	ctx.fill();
-	ctx.stroke();
-
-	ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
-	ctx.textAlign = "center";
-	ctx.textBaseline = "middle";
-	ctx.fillText(label, px, pillY + 7.5);
+	drawCanvasPill(ctx, px, py - 24, label, {
+		fill: isDark ? "rgba(2, 6, 23, 0.92)" : "rgba(255, 255, 255, 0.95)",
+		stroke: color,
+		textColor: isDark ? "#f8fafc" : "#0f172a",
+		align: "center",
+	});
 	ctx.restore();
 }
 
@@ -270,7 +265,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const [selectedColorCol, setSelectedColorCol] = useState(
 			config.defaultColorColumn,
 		);
-		const [size, setSize] = useState({ width: 0, height: 0 });
+		const size = useElementSize(containerRef, isOpen);
 		const [mapView, setMapView] = useState<MapViewport>(DEFAULT_VIEWPORT);
 		const [fitSlice, setFitSlice] = useState(false);
 		const [pendingStartIdx, setPendingStartIdx] = useState<number | null>(null);
@@ -282,24 +277,9 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const activeColorOption = useMemo(
 			() =>
 				config.colorOptions.find((o) => o.column === selectedColorCol) ??
-				config.colorOptions.find((o) => o.column === config.defaultColorColumn) ??
 				config.colorOptions[0],
-			[config.colorOptions, config.defaultColorColumn, selectedColorCol],
+			[config.colorOptions, selectedColorCol],
 		);
-
-		useEffect(() => {
-			if (!isOpen) return;
-			const el = containerRef.current;
-			if (!el) return;
-			const observer = new ResizeObserver((entries) => {
-				for (const entry of entries) {
-					const { width, height } = entry.contentRect;
-					setSize({ width: Math.floor(width), height: Math.floor(height) });
-				}
-			});
-			observer.observe(el);
-			return () => observer.disconnect();
-		}, [isOpen]);
 
 		useEffect(
 			() => () => {
@@ -310,14 +290,8 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			[],
 		);
 
-		useEffect(() => {
-			if (pendingStartIdx === null) return;
-			const onKeyDown = (e: KeyboardEvent) => {
-				if (e.key === "Escape") setPendingStartIdx(null);
-			};
-			window.addEventListener("keydown", onKeyDown);
-			return () => window.removeEventListener("keydown", onKeyDown);
-		}, [pendingStartIdx]);
+		const cancelPendingStart = useCallback(() => setPendingStartIdx(null), []);
+		useEscapeKey(pendingStartIdx !== null, cancelPendingStart);
 
 		const sliceInfo = useMemo(() => {
 			const sliced = isSliceActive(sliceWindow);
@@ -376,19 +350,14 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 
 		const flaggedCount = useMemo(() => {
 			if (!queryResult || !config.flagColumn) return 0;
-			const flags = queryResult.columnData[config.flagColumn];
-			const xArr = queryResult.columnData[xColumn];
-			if (!flags) return 0;
-			let count = 0;
-			for (let i = 0; i < flags.length; i++) {
-				if (Number(flags[i]) < 1) continue;
-				if (sliceInfo.isSliced && xArr) {
-					const xv = Number(xArr[i]);
-					if (xv < sliceInfo.startVal || xv > sliceInfo.endVal) continue;
-				}
-				count++;
-			}
-			return count;
+			return countFlaggedRows(
+				queryResult.columnData[config.flagColumn],
+				queryResult.columnData[xColumn],
+				queryResult.rowCount,
+				sliceInfo.isSliced
+					? { startVal: sliceInfo.startVal, endVal: sliceInfo.endVal }
+					: undefined,
+			);
 		}, [queryResult, config.flagColumn, xColumn, sliceInfo]);
 
 		const renderOverlay = useCallback(
@@ -527,17 +496,15 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			],
 		);
 
+		const renderOverlayRef = useRef(renderOverlay);
+
 		useEffect(() => {
 			if (!isOpen) return;
 			const canvas = baseCanvasRef.current;
 			const overlay = overlayCanvasRef.current;
 			if (!canvas || !overlay || size.width <= 0 || size.height <= 0) return;
 
-			const dpr = Math.min(window.devicePixelRatio || 1, 2);
-			for (const c of [canvas, overlay]) {
-				c.width = Math.floor(size.width * dpr);
-				c.height = Math.floor(size.height * dpr);
-			}
+			const dpr = sizeCanvasPair(canvas, overlay, size.width, size.height);
 
 			const ctx = canvas.getContext("2d");
 			if (!ctx) return;
@@ -743,7 +710,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			}
 
 			ctx.restore();
-			renderOverlay(lastHoverIdxRef.current);
+			renderOverlayRef.current(lastHoverIdxRef.current);
 		}, [
 			queryResult,
 			size,
@@ -762,10 +729,10 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			colormap,
 			theme,
 			isOpen,
-			renderOverlay,
 		]);
 
 		useEffect(() => {
+			renderOverlayRef.current = renderOverlay;
 			renderOverlay(lastHoverIdxRef.current);
 		}, [renderOverlay]);
 

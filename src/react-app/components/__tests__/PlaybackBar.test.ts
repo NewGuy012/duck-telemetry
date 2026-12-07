@@ -13,7 +13,6 @@ describe("PlaybackBar Component", () => {
 					endIdx: 9,
 					timesSec: new Float64Array([0, 5, 10, 15, 20, 25, 30, 35, 40, 45]),
 					totalDurationSec: 45,
-					isRealTime: true,
 				},
 				queryResult: null,
 				xColumn: "bucket_s",

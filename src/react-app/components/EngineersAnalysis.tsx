@@ -1,18 +1,12 @@
 import { useMemo } from "react";
-import {
-	AlertTriangle,
-	Crosshair,
-	Info,
-	RotateCcw,
-	ShieldAlert,
-} from "./icons";
+import { Crosshair, RotateCcw } from "./icons";
 import type {
-	InsightSeverity,
 	KpiTone,
 	QueryResult,
 	SessionAnalysis,
 } from "../types/telemetry";
 import {
+	formatAxisRange,
 	FULL_SLICE,
 	getAxisBounds,
 	isSliceActive,
@@ -20,6 +14,7 @@ import {
 	type SliceWindow,
 } from "../utils/slice";
 import { CollapsiblePanel } from "./CollapsiblePanel";
+import { SEVERITY_META } from "./uiHelpers";
 
 export type AnalysisScope = "slice" | "full";
 
@@ -60,31 +55,6 @@ const KPI_TONE_STYLE: Record<
 		valueClass: "text-rose-700 dark:text-rose-300",
 	},
 };
-
-const SEVERITY_STYLE: Record<
-	InsightSeverity,
-	{ badgeClass: string; Icon: typeof ShieldAlert }
-> = {
-	critical: {
-		badgeClass:
-			"border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300",
-		Icon: ShieldAlert,
-	},
-	warning: {
-		badgeClass:
-			"border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300",
-		Icon: AlertTriangle,
-	},
-	info: {
-		badgeClass:
-			"border-cyan-500/35 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300",
-		Icon: Info,
-	},
-};
-
-function formatRangeVal(v: number): string {
-	return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
-}
 
 export function EngineersAnalysis({
 	analysis,
@@ -224,7 +194,7 @@ export function EngineersAnalysis({
 						const isActive =
 							Math.abs(sliceWindow.startPct - target.startPct) < 0.8 &&
 							Math.abs(sliceWindow.endPct - target.endPct) < 0.8;
-						const { badgeClass, Icon } = SEVERITY_STYLE[item.severity];
+						const { badgeClass, Icon } = SEVERITY_META[item.severity];
 
 						return (
 							<button
@@ -265,8 +235,7 @@ export function EngineersAnalysis({
 											{item.metricBadge}
 										</span>
 										<span className="rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.25 text-[10px] font-mono tabular-nums text-slate-400">
-											{formatRangeVal(item.startX)}–{formatRangeVal(item.endX)}{" "}
-											{xUnit}
+											{formatAxisRange(item.startX, item.endX, xUnit)}
 										</span>
 										{isActive && (
 											<span

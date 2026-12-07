@@ -1,20 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-	AlertTriangle,
 	ArrowUpDown,
 	Crosshair,
 	Filter,
-	Info,
 	RotateCcw,
-	ShieldAlert,
 	X,
 } from "./icons";
-import type {
-	AlertReport,
-	InsightSeverity,
-	TelemetryAlert,
-	XRangeFilter,
+import {
+	SEVERITY_ORDER,
+	type AlertReport,
+	type TelemetryAlert,
+	type XRangeFilter,
 } from "../types/telemetry";
+import { formatAxisRange } from "../utils/slice";
+import { SEVERITY_META, useEscapeKey } from "./uiHelpers";
 
 interface AlertsModalProps {
 	report: AlertReport;
@@ -29,56 +28,6 @@ interface AlertsModalProps {
 }
 
 type SortMode = "severity" | "timeline";
-
-const SEVERITY_META: Record<
-	InsightSeverity,
-	{
-		label: string;
-		badgeClass: string;
-		barColor: string;
-		Icon: typeof ShieldAlert;
-	}
-> = {
-	critical: {
-		label: "Critical",
-		badgeClass:
-			"border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300",
-		barColor: "#f43f5e",
-		Icon: ShieldAlert,
-	},
-	warning: {
-		label: "Warning",
-		badgeClass:
-			"border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300",
-		barColor: "#f59e0b",
-		Icon: AlertTriangle,
-	},
-	info: {
-		label: "Info",
-		badgeClass:
-			"border-cyan-500/35 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300",
-		barColor: "#22d3ee",
-		Icon: Info,
-	},
-};
-
-const SEVERITY_RANK: Record<InsightSeverity, number> = {
-	critical: 0,
-	warning: 1,
-	info: 2,
-};
-
-function formatRangeValue(v: number): string {
-	return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
-}
-
-function formatRangeSpan(startX: number, endX: number, unit: string): string {
-	if (!Number.isFinite(startX) || !Number.isFinite(endX)) return "—";
-	const s = formatRangeValue(startX);
-	const e = formatRangeValue(endX);
-	const suffix = unit ? ` ${unit}` : "";
-	return s === e ? `${s}${suffix}` : `${s}–${e}${suffix}`;
-}
 
 export function AlertsModal({
 	report,
@@ -96,13 +45,7 @@ export function AlertsModal({
 	);
 	const [sortMode, setSortMode] = useState<SortMode>("severity");
 
-	useEffect(() => {
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [onClose]);
+	useEscapeKey(true, onClose);
 
 	const activeCategoryId =
 		selectedCategoryId &&
@@ -139,7 +82,7 @@ export function AlertsModal({
 				return b.pointCount - a.pointCount;
 			}
 			return (
-				SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
+				SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
 				b.pointCount - a.pointCount ||
 				a.startX - b.startX
 			);
@@ -158,7 +101,6 @@ export function AlertsModal({
 				onClick={(e) => e.stopPropagation()}
 				className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden text-slate-100"
 			>
-				{/* Header */}
 				<div className="shrink-0 border-b border-slate-800 bg-slate-950/75 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5">
 					<div className="flex items-center gap-2.5 min-w-0">
 						<span
@@ -193,7 +135,7 @@ export function AlertsModal({
 								<RotateCcw className="h-3 w-3" />
 								<span>
 									Slice{" "}
-									{formatRangeSpan(
+									{formatAxisRange(
 										activeSliceRange.startVal,
 										activeSliceRange.endVal,
 										xUnit,
@@ -214,9 +156,7 @@ export function AlertsModal({
 					</div>
 				</div>
 
-				{/* Scrollable Body */}
 				<div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
-					{/* Active Rule Banner */}
 					<div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-slate-300">
 						<Filter
 							className="h-3.5 w-3.5 mt-0.5 shrink-0"
@@ -232,7 +172,6 @@ export function AlertsModal({
 						</div>
 					</div>
 
-					{/* Category Breakdown */}
 					{report.categories.length > 0 && (
 						<section aria-labelledby="alert-categories-heading" className="flex flex-col gap-2">
 							<div className="flex flex-wrap items-center justify-between gap-2">
@@ -345,7 +284,6 @@ export function AlertsModal({
 						</section>
 					)}
 
-					{/* Individual Alert Explanations */}
 					<section aria-labelledby="alert-events-heading" className="flex flex-col gap-2.5">
 						<div className="flex flex-wrap items-center justify-between gap-2">
 							<h3
@@ -405,7 +343,6 @@ export function AlertsModal({
 											key={alert.id}
 											className="rounded-xl border border-slate-800/90 bg-slate-950/55 p-3.5 flex flex-col gap-2.5"
 										>
-											{/* Alert Header Row */}
 											<div className="flex flex-wrap items-start justify-between gap-2">
 												<div className="flex flex-wrap items-center gap-2 min-w-0">
 													<span
@@ -429,7 +366,7 @@ export function AlertsModal({
 														{alert.metricBadge}
 													</span>
 													<span className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300">
-														{formatRangeSpan(alert.startX, alert.endX, xUnit)}
+														{formatAxisRange(alert.startX, alert.endX, xUnit)}
 													</span>
 													<span className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-400">
 														{alert.pointCount.toLocaleString()} pts
@@ -437,7 +374,6 @@ export function AlertsModal({
 												</div>
 											</div>
 
-											{/* Threshold & Telemetry Context Facts */}
 											<div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums">
 												<span className="rounded border border-slate-800/90 bg-slate-900/70 px-1.5 py-0.5 text-slate-300">
 													{alert.thresholdLabel}
@@ -455,7 +391,6 @@ export function AlertsModal({
 												))}
 											</div>
 
-											{/* Structured Explanations */}
 											<div className="text-xs leading-relaxed text-slate-300 space-y-1.5">
 												<p>
 													<span className="font-semibold text-slate-100">

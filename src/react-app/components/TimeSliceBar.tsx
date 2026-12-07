@@ -16,7 +16,6 @@ import {
 	type SliceWindow,
 } from "../utils/slice";
 
-export type { SliceWindow };
 export type ChartInteractionMode = "zoom" | "pan";
 
 interface TimeSliceBarProps {
@@ -96,21 +95,17 @@ export function TimeSliceBar({
 		if (!Number.isFinite(parsed)) return;
 
 		const pct = clamp(((parsed - xMin) / spanX) * 100, 0, 100);
-		if (field === "start") {
-			const nextStart = clamp(
-				Math.min(pct, sliceWindow.endPct - MIN_SLICE_SPAN_PCT),
-				0,
-				100 - MIN_SLICE_SPAN_PCT,
-			);
-			onChangeSlice({ startPct: nextStart, endPct: sliceWindow.endPct });
-		} else {
-			const nextEnd = clamp(
-				Math.max(pct, sliceWindow.startPct + MIN_SLICE_SPAN_PCT),
-				MIN_SLICE_SPAN_PCT,
-				100,
-			);
-			onChangeSlice({ startPct: sliceWindow.startPct, endPct: nextEnd });
-		}
+		onChangeSlice(
+			field === "start"
+				? clampSliceWindow(
+						Math.min(pct, sliceWindow.endPct - MIN_SLICE_SPAN_PCT),
+						sliceWindow.endPct,
+					)
+				: clampSliceWindow(
+						sliceWindow.startPct,
+						Math.max(pct, sliceWindow.startPct + MIN_SLICE_SPAN_PCT),
+					),
+		);
 	};
 
 	const handleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {

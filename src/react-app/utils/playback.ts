@@ -15,7 +15,6 @@ export interface PlaybackTimeline {
 	endIdx: number;
 	timesSec: Float64Array;
 	totalDurationSec: number;
-	isRealTime: boolean;
 }
 
 function buildTimesFromColumn(
@@ -26,27 +25,19 @@ function buildTimesFromColumn(
 	const len = endIdx - startIdx + 1;
 	if (len < 2) return null;
 
-	let firstFiniteVal = Number.NaN;
-	for (let k = 0; k < len; k++) {
-		const v = Number(col[startIdx + k]);
-		if (Number.isFinite(v)) {
-			firstFiniteVal = v;
-			break;
-		}
-	}
-	if (!Number.isFinite(firstFiniteVal)) return null;
-
 	const timesSec = new Float64Array(len);
+	let firstFinite = Number.NaN;
 	let lastRel = 0;
 	for (let k = 0; k < len; k++) {
 		const v = Number(col[startIdx + k]);
 		if (Number.isFinite(v)) {
-			lastRel = Math.max(lastRel, v - firstFiniteVal);
+			if (!Number.isFinite(firstFinite)) firstFinite = v;
+			lastRel = Math.max(lastRel, v - firstFinite);
 		}
 		timesSec[k] = lastRel;
 	}
 
-	return lastRel > 1e-6 ? timesSec : null;
+	return Number.isFinite(firstFinite) && lastRel > 1e-6 ? timesSec : null;
 }
 
 function buildTimesFromSpeed(
@@ -64,7 +55,8 @@ function buildTimesFromSpeed(
 	for (let k = 1; k < len; k++) {
 		const x = Number(xArr[startIdx + k]);
 		const spdKph = Number(speedArr[startIdx + k]);
-		const dx = Number.isFinite(x) && Number.isFinite(prevX) ? Math.max(0, x - prevX) : 0;
+		const dx =
+			Number.isFinite(x) && Number.isFinite(prevX) ? Math.max(0, x - prevX) : 0;
 		const speedMps = Number.isFinite(spdKph) ? Math.max(5, spdKph / 3.6) : 30;
 		accum += dx / speedMps;
 		timesSec[k] = accum;
@@ -111,28 +103,17 @@ export function buildPlaybackTimeline(
 	const timeCol = playbackTimeColumn
 		? result.columnData[playbackTimeColumn]
 		: undefined;
-	const fromTimeCol = timeCol ? buildTimesFromColumn(timeCol, startIdx, endIdx) : null;
-	if (fromTimeCol) {
-		return {
-			startIdx,
-			endIdx,
-			timesSec: fromTimeCol,
-			totalDurationSec: fromTimeCol[len - 1],
-			isRealTime: true,
-		};
-	}
-
 	const speedCol = result.columnData.speed_kph;
-	const fromSpeed = speedCol
-		? buildTimesFromSpeed(xArr, speedCol, startIdx, endIdx)
-		: null;
-	if (fromSpeed) {
+	const derived =
+		(timeCol ? buildTimesFromColumn(timeCol, startIdx, endIdx) : null) ??
+		(speedCol ? buildTimesFromSpeed(xArr, speedCol, startIdx, endIdx) : null);
+
+	if (derived) {
 		return {
 			startIdx,
 			endIdx,
-			timesSec: fromSpeed,
-			totalDurationSec: fromSpeed[len - 1],
-			isRealTime: true,
+			timesSec: derived,
+			totalDurationSec: derived[len - 1],
 		};
 	}
 
@@ -141,13 +122,7 @@ export function buildPlaybackTimeline(
 	for (let k = 0; k < len; k++) {
 		timesSec[k] = (k / (len - 1)) * fallbackDuration;
 	}
-	return {
-		startIdx,
-		endIdx,
-		timesSec,
-		totalDurationSec: fallbackDuration,
-		isRealTime: false,
-	};
+	return { startIdx, endIdx, timesSec, totalDurationSec: fallbackDuration };
 }
 
 export function findPlaybackIndexAtTime(

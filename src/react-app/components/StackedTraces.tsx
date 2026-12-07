@@ -18,7 +18,6 @@ import type {
 } from "../types/telemetry";
 import {
 	clamp,
-	clampSliceWindow,
 	FULL_SLICE,
 	getAxisBounds,
 	rangeToSliceWindow,
@@ -28,6 +27,14 @@ import {
 import { CollapsiblePanel } from "./CollapsiblePanel";
 import { SignalDropdown } from "./SignalDropdown";
 import { TimeSliceBar, type ChartInteractionMode } from "./TimeSliceBar";
+import {
+	drawCanvasPill,
+	findNearestXIndex,
+	isMonotonicAscending,
+	lowerBoundX,
+	sizeCanvasPair,
+	useElementSize,
+} from "./uiHelpers";
 
 export interface StackedTracesHandle {
 	setHoverIndex: (index: number | null) => void;
@@ -82,34 +89,15 @@ const BOTTOM_MARGIN_PX = 40;
 const GAP_PX = 26;
 const MIN_TRACE_HEIGHT_PX = 68;
 
-function lowerBound(arr: TelemetryColumn, target: number, n: number): number {
-	let lo = 0;
-	let hi = n - 1;
-	while (lo < hi) {
-		const mid = (lo + hi) >> 1;
-		if (Number(arr[mid]) < target) lo = mid + 1;
-		else hi = mid;
-	}
-	return lo;
-}
-
-function findNearestIndex(arr: TelemetryColumn, target: number, n: number): number {
-	if (n <= 0) return -1;
-	const idx = lowerBound(arr, target, n);
-	if (
-		idx > 0 &&
-		Math.abs(Number(arr[idx - 1]) - target) < Math.abs(Number(arr[idx]) - target)
-	) {
-		return idx - 1;
-	}
-	return idx;
-}
-
 function computeYRange(
 	trace: TraceDef,
 	yArr: TelemetryColumn,
+	xArr: TelemetryColumn,
+	xStart: number,
+	xEnd: number,
 	startIdx: number,
 	endIdx: number,
+	isSorted: boolean,
 ): { yMin: number; yMax: number } {
 	if (trace.yMin !== undefined && trace.yMax !== undefined) {
 		return { yMin: trace.yMin, yMax: trace.yMax };
@@ -117,6 +105,10 @@ function computeYRange(
 	let lo = Number.POSITIVE_INFINITY;
 	let hi = Number.NEGATIVE_INFINITY;
 	for (let i = startIdx; i <= endIdx; i++) {
+		if (!isSorted) {
+			const xv = Number(xArr[i]);
+			if (!Number.isFinite(xv) || xv < xStart || xv > xEnd) continue;
+		}
 		const v = Number(yArr[i]);
 		if (!Number.isFinite(v)) continue;
 		if (v < lo) lo = v;
@@ -135,6 +127,13 @@ function computeYRange(
 		yMin: trace.yMin ?? lo,
 		yMax: trace.yMax ?? hi,
 	};
+}
+
+function makeEl(tag: "div" | "span", className: string, text?: string): HTMLElement {
+	const node = document.createElement(tag);
+	node.className = className;
+	if (text !== undefined) node.textContent = text;
+	return node;
 }
 
 function formatTick(v: number, span: number): string {
@@ -185,7 +184,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			initSlice: SliceWindow;
 		} | null>(null);
 
-		const [size, setSize] = useState({ width: 0, height: 0 });
+		const size = useElementSize(scrollWrapRef, isOpen);
 		const [interactionMode, setInteractionMode] =
 			useState<ChartInteractionMode>("zoom");
 
@@ -197,6 +196,13 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			() => (queryResult ? new Set(queryResult.columns) : null),
 			[queryResult],
 		);
+
+		const isXSorted = useMemo(() => {
+			const xArr = queryResult?.columnData[xColumn];
+			return xArr && queryResult
+				? isMonotonicAscending(xArr, queryResult.rowCount)
+				: true;
+		}, [queryResult, xColumn]);
 
 		const selectedSet = useMemo(() => new Set(selectedColumns), [selectedColumns]);
 
@@ -228,20 +234,6 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			return size.height > 0 ? Math.max(size.height, minRequired) : 0;
 		}, [size.height, activeTraces.length]);
 
-		useEffect(() => {
-			if (!isOpen) return;
-			const wrap = scrollWrapRef.current;
-			if (!wrap) return;
-			const observer = new ResizeObserver((entries) => {
-				for (const entry of entries) {
-					const { width, height } = entry.contentRect;
-					setSize({ width: Math.floor(width), height: Math.floor(height) });
-				}
-			});
-			observer.observe(wrap);
-			return () => observer.disconnect();
-		}, [isOpen]);
-
 		useEffect(
 			() => () => {
 				if (rafHoverRef.current !== null) {
@@ -272,37 +264,34 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				}
 
 				const xVal = Number(queryResult.columnData[xColumn]?.[hoverIdx]);
-				const isDark = theme === "dark";
-				const rows: HTMLElement[] = [];
-
-				const hdr = document.createElement("div");
-				hdr.className = "mb-1 text-[10px] font-mono text-slate-400";
-				hdr.textContent = Number.isFinite(xVal)
-					? `${xLabel}: ${xVal.toFixed(1)} ${xUnit}`
-					: xLabel;
-				rows.push(hdr);
+				const valClass = theme === "dark" ? "text-slate-50" : "text-slate-900";
+				const rows: HTMLElement[] = [
+					makeEl(
+						"div",
+						"mb-1 text-[10px] font-mono text-slate-400",
+						Number.isFinite(xVal)
+							? `${xLabel}: ${xVal.toFixed(1)} ${xUnit}`
+							: xLabel,
+					),
+				];
 
 				for (const panel of layout.panels) {
-					const raw = queryResult.columnData[panel.trace.column]?.[hoverIdx];
-					const num = Number(raw);
-					const row = document.createElement("div");
-					row.className = "flex items-center justify-between gap-3 text-[11px] font-mono";
-
-					const left = document.createElement("span");
-					left.className = "inline-flex items-center gap-1.5 text-slate-300";
-					const dot = document.createElement("span");
-					dot.className = "h-1.5 w-1.5 rounded-full shrink-0";
+					const num = Number(queryResult.columnData[panel.trace.column]?.[hoverIdx]);
+					const row = makeEl("div", "flex items-center justify-between gap-3 text-[11px] font-mono");
+					const left = makeEl("span", "inline-flex items-center gap-1.5 text-slate-300");
+					const dot = makeEl("span", "h-1.5 w-1.5 rounded-full shrink-0");
 					dot.style.backgroundColor = panel.lineColor;
-					const name = document.createElement("span");
-					name.textContent = panel.trace.label;
-					left.append(dot, name);
-
-					const val = document.createElement("span");
-					val.className = isDark ? "text-slate-50" : "text-slate-900";
-					val.textContent = Number.isFinite(num)
-						? `${num.toFixed(2)}${panel.trace.unit ? ` ${panel.trace.unit}` : ""}`
-						: "—";
-					row.append(left, val);
+					left.append(dot, makeEl("span", "", panel.trace.label));
+					row.append(
+						left,
+						makeEl(
+							"span",
+							valClass,
+							Number.isFinite(num)
+								? `${num.toFixed(2)}${panel.trace.unit ? ` ${panel.trace.unit}` : ""}`
+								: "—",
+						),
+					);
 					rows.push(row);
 				}
 
@@ -388,42 +377,30 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					ctx.fill();
 
 					if (pointerY === null && layout.plotWidth > 180) {
-						const valText = `${yVal.toFixed(2)}${panel.trace.unit ? ` ${panel.trace.unit}` : ""}`;
-						ctx.font = "600 10px ui-monospace, monospace";
-						const vw = ctx.measureText(valText).width + 10;
-						const vx = layout.plotRight - vw - 4;
-						const vy = panel.top + 4;
-						ctx.fillStyle = isDark ? "rgba(2, 6, 23, 0.85)" : "rgba(255, 255, 255, 0.9)";
-						ctx.strokeStyle = isDark ? "rgba(51, 65, 85, 0.85)" : "rgba(148, 163, 184, 0.85)";
-						ctx.lineWidth = 1;
-						ctx.beginPath();
-						ctx.roundRect(vx, vy, vw, 15, 4);
-						ctx.fill();
-						ctx.stroke();
-						ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
-						ctx.textAlign = "center";
-						ctx.textBaseline = "middle";
-						ctx.fillText(valText, vx + vw / 2, vy + 7.5);
+						drawCanvasPill(
+							ctx,
+							layout.plotRight - 4,
+							panel.top + 4,
+							`${yVal.toFixed(2)}${panel.trace.unit ? ` ${panel.trace.unit}` : ""}`,
+							{
+								fill: isDark ? "rgba(2, 6, 23, 0.85)" : "rgba(255, 255, 255, 0.9)",
+								stroke: isDark ? "rgba(51, 65, 85, 0.85)" : "rgba(148, 163, 184, 0.85)",
+								textColor: isDark ? "#f8fafc" : "#0f172a",
+								align: "right",
+							},
+						);
 					}
 				}
 
 				if (pointerY === null) {
-					const badge = `${xVal.toFixed(1)} ${xUnit}`;
-					ctx.font = "600 10px ui-monospace, monospace";
-					const w = ctx.measureText(badge).width + 10;
-					const bx = clamp(px - w / 2, layout.plotLeft, layout.plotRight - w);
-					const by = Math.max(2, topY - 17);
-					ctx.fillStyle = isDark ? "rgba(2, 6, 23, 0.94)" : "rgba(255, 255, 255, 0.96)";
-					ctx.strokeStyle = isDark ? "#475569" : "#94a3b8";
-					ctx.lineWidth = 1;
-					ctx.beginPath();
-					ctx.roundRect(bx, by, w, 15, 4);
-					ctx.fill();
-					ctx.stroke();
-					ctx.fillStyle = isDark ? "#e2e8f0" : "#0f172a";
-					ctx.textAlign = "center";
-					ctx.textBaseline = "middle";
-					ctx.fillText(badge, bx + w / 2, by + 7.5);
+					drawCanvasPill(ctx, px, Math.max(2, topY - 17), `${xVal.toFixed(1)} ${xUnit}`, {
+						fill: isDark ? "rgba(2, 6, 23, 0.94)" : "rgba(255, 255, 255, 0.96)",
+						stroke: isDark ? "#475569" : "#94a3b8",
+						textColor: isDark ? "#e2e8f0" : "#0f172a",
+						align: "center",
+						clampMinX: layout.plotLeft,
+						clampMaxX: layout.plotRight,
+					});
 				}
 
 				ctx.restore();
@@ -432,17 +409,15 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			[queryResult, xColumn, xUnit, theme, updateTooltipDom],
 		);
 
+		const renderOverlayRef = useRef(renderOverlay);
+
 		useEffect(() => {
 			if (!isOpen) return;
 			const base = baseCanvasRef.current;
 			const overlay = overlayCanvasRef.current;
 			if (!base || !overlay || size.width <= 0 || canvasHeight <= 0) return;
 
-			const dpr = Math.min(window.devicePixelRatio || 1, 2);
-			for (const c of [base, overlay]) {
-				c.width = Math.floor(size.width * dpr);
-				c.height = Math.floor(canvasHeight * dpr);
-			}
+			const dpr = sizeCanvasPair(base, overlay, size.width, canvasHeight);
 			const ctx = base.getContext("2d");
 			if (!ctx) return;
 
@@ -456,7 +431,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				activeTraces.length === 0
 			) {
 				layoutRef.current = null;
-				renderOverlay(null);
+				renderOverlayRef.current(null);
 				return;
 			}
 
@@ -468,8 +443,8 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				xBounds.xMax,
 			);
 			const xSpan = Math.max(xEnd - xStart, 1e-6);
-			const startIdx = Math.max(0, lowerBound(xArr, xStart, n) - 1);
-			const endIdx = Math.min(n - 1, lowerBound(xArr, xEnd, n) + 1);
+			const startIdx = isXSorted ? Math.max(0, lowerBoundX(xArr, xStart, n) - 1) : 0;
+			const endIdx = isXSorted ? Math.min(n - 1, lowerBoundX(xArr, xEnd, n) + 1) : n - 1;
 
 			const plotLeft = GRID_LEFT_PX;
 			const plotRight = Math.max(plotLeft + 20, size.width - GRID_RIGHT_PX);
@@ -501,7 +476,16 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					!isDark && trace.color.toLowerCase() === "#cbd5e1" ? "#475569" : trace.color;
 				const top = Math.round(TOP_MARGIN_PX + p * (eachH + GAP_PX));
 				const height = Math.round(eachH);
-				const { yMin, yMax } = computeYRange(trace, yArr, startIdx, endIdx);
+				const { yMin, yMax } = computeYRange(
+					trace,
+					yArr,
+					xArr,
+					xStart,
+					xEnd,
+					startIdx,
+					endIdx,
+					isXSorted,
+				);
 				const ySpan = Math.max(yMax - yMin, 1e-6);
 				const toY = (v: number) => top + (1 - (v - yMin) / ySpan) * height;
 
@@ -569,14 +553,19 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					ctx.setLineDash([]);
 				}
 
-				// Pixel-column min/max envelope preserves every peak at 60fps for any row count
+				// Pixel-column min/max envelope preserves every peak at 60fps for sorted series.
 				const points: Array<[number, number]> = [];
 				const visibleCount = endIdx - startIdx + 1;
-				if (visibleCount <= plotWidth * 2) {
-					for (let i = startIdx; i <= endIdx; i++) {
+				if (!isXSorted || visibleCount <= plotWidth * 2) {
+					const step =
+						!isXSorted && visibleCount > 12000
+							? Math.ceil(visibleCount / 8000)
+							: 1;
+					for (let i = startIdx; i <= endIdx; i += step) {
 						const vx = Number(xArr[i]);
 						const vy = Number(yArr[i]);
 						if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+						if (!isXSorted && (vx < xStart || vx > xEnd)) continue;
 						points.push([plotLeft + ((vx - xStart) / xSpan) * plotWidth, toY(vy)]);
 					}
 				} else {
@@ -695,7 +684,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				xEnd,
 				panels,
 			};
-			renderOverlay(lastHoverIdxRef.current);
+			renderOverlayRef.current(lastHoverIdxRef.current);
 		}, [
 			isOpen,
 			size.width,
@@ -706,11 +695,16 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			xLabel,
 			xUnit,
 			xBounds,
+			isXSorted,
 			sliceWindow,
 			theme,
 			fontSize,
-			renderOverlay,
 		]);
+
+		useEffect(() => {
+			renderOverlayRef.current = renderOverlay;
+			renderOverlay(lastHoverIdxRef.current);
+		}, [renderOverlay]);
 
 		// Wheel zoom centered at cursor X over the chart surface.
 		useEffect(() => {
@@ -822,15 +816,30 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 				rafHoverRef.current = window.requestAnimationFrame(() => {
 					rafHoverRef.current = null;
 					const targetX =
-						layout.xStart + ((px - layout.plotLeft) / Math.max(layout.plotWidth, 1)) * (layout.xEnd - layout.xStart);
-					const idx = findNearestIndex(xArr, targetX, queryResult.rowCount);
+						layout.xStart +
+						((px - layout.plotLeft) / Math.max(layout.plotWidth, 1)) *
+							(layout.xEnd - layout.xStart);
+					const idx = findNearestXIndex(
+						xArr,
+						targetX,
+						queryResult.rowCount,
+						isXSorted,
+					);
 					const nextIdx = idx >= 0 ? idx : null;
 					lastHoverIdxRef.current = nextIdx;
 					renderOverlay(nextIdx, py);
 					onHoverIndex(nextIdx);
 				});
 			},
-			[isPlaying, queryResult, xColumn, onChangeSlice, renderOverlay, onHoverIndex],
+			[
+				isPlaying,
+				queryResult,
+				xColumn,
+				isXSorted,
+				onChangeSlice,
+				renderOverlay,
+				onHoverIndex,
+			],
 		);
 
 		const handleChartPointerUp = useCallback(
@@ -854,8 +863,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 						layout.xStart + ((drag.startPx - layout.plotLeft) / layout.plotWidth) * xSpan;
 					const v2 =
 						layout.xStart + ((drag.currentPx - layout.plotLeft) / layout.plotWidth) * xSpan;
-					const next = rangeToSliceWindow(v1, v2, xBounds.xMin, xBounds.xMax);
-					onChangeSlice(clampSliceWindow(next.startPct, next.endPct));
+					onChangeSlice(rangeToSliceWindow(v1, v2, xBounds.xMin, xBounds.xMax));
 				}
 			},
 			[xBounds.xMin, xBounds.xMax, onChangeSlice],

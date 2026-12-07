@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Check, ChevronDown, ListFilter } from "./icons";
 import type { TraceDef } from "../types/telemetry";
+import { useDismissible } from "./uiHelpers";
 
 interface SignalDropdownProps {
 	traces: TraceDef[];
@@ -24,29 +25,8 @@ export function SignalDropdown({
 	const [isOpen, setIsOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const selectedSet = new Set(selectedColumns);
-
-	useEffect(() => {
-		if (!isOpen) return;
-
-		const handlePointerDown = (e: PointerEvent) => {
-			if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-				setIsOpen(false);
-			}
-		};
-
-		const handleKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				setIsOpen(false);
-			}
-		};
-
-		document.addEventListener("pointerdown", handlePointerDown);
-		document.addEventListener("keydown", handleKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", handlePointerDown);
-			document.removeEventListener("keydown", handleKeyDown);
-		};
-	}, [isOpen]);
+	const close = useCallback(() => setIsOpen(false), []);
+	useDismissible(isOpen, rootRef, close);
 
 	const visibleCount = traces.filter((t) => selectedSet.has(t.column)).length;
 

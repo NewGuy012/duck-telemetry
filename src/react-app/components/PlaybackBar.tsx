@@ -14,7 +14,7 @@ import {
 	type PlaybackSpeed,
 	type PlaybackTimeline,
 } from "../utils/playback";
-import { clamp } from "../utils/slice";
+import { clamp, formatAxisValue } from "../utils/slice";
 
 export interface PlaybackBarHandle {
 	setCursor: (index: number | null, elapsedSec: number) => void;
@@ -42,8 +42,7 @@ interface PlaybackBarProps {
 
 function formatAxisDisplay(v: number, unit: string): string {
 	if (!Number.isFinite(v)) return "—";
-	const formatted =
-		Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
+	const formatted = formatAxisValue(v);
 	return unit ? `${formatted} ${unit}` : formatted;
 }
 
@@ -76,6 +75,7 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 		const clockRef = useRef<HTMLSpanElement | null>(null);
 		const axisRef = useRef<HTMLSpanElement | null>(null);
 		const draggingRef = useRef(false);
+		const elapsedRef = useRef(0);
 
 		const isUnavailable = disabled || !timeline;
 		const totalDurationSec = timeline?.totalDurationSec ?? 0;
@@ -83,9 +83,11 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 		const applyCursorDom = useCallback(
 			(index: number | null, elapsedSec: number) => {
 				const dur = timeline?.totalDurationSec ?? 0;
+				const clampedElapsed = index !== null ? clamp(elapsedSec, 0, dur) : 0;
+				elapsedRef.current = clampedElapsed;
 				const pct =
 					index !== null && dur > 0
-						? clamp((elapsedSec / dur) * 100, 0, 100)
+						? clamp((clampedElapsed / dur) * 100, 0, 100)
 						: 0;
 				if (fillRef.current) {
 					fillRef.current.style.width = `${pct}%`;
@@ -93,10 +95,14 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 				if (thumbRef.current) {
 					thumbRef.current.style.left = `${pct}%`;
 				}
-				if (clockRef.current) {
-					clockRef.current.textContent = formatPlaybackClock(
-						index !== null ? clamp(elapsedSec, 0, dur) : 0,
+				if (trackRef.current) {
+					trackRef.current.setAttribute(
+						"aria-valuenow",
+						String(Math.round(clampedElapsed * 10) / 10),
 					);
+				}
+				if (clockRef.current) {
+					clockRef.current.textContent = formatPlaybackClock(clampedElapsed);
 				}
 				if (axisRef.current) {
 					const rawAxis =
@@ -156,8 +162,6 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 		const handleSliderKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 			if (isUnavailable || !timeline) return;
 			const stepSec = Math.max(0.5, timeline.totalDurationSec / 40);
-			const currentText = clockRef.current?.textContent ?? "";
-			void currentText;
 			if (e.key === "Home") {
 				e.preventDefault();
 				onSeekTime(0);
@@ -166,13 +170,9 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 				onSeekTime(timeline.totalDurationSec);
 			} else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
 				e.preventDefault();
-				const widthPct = Number.parseFloat(fillRef.current?.style.width ?? "0");
-				const curElapsed = Number.isFinite(widthPct)
-					? (widthPct / 100) * timeline.totalDurationSec
-					: 0;
 				const dir = e.key === "ArrowRight" ? 1 : -1;
 				onSeekTime(
-					clamp(curElapsed + dir * stepSec, 0, timeline.totalDurationSec),
+					clamp(elapsedRef.current + dir * stepSec, 0, timeline.totalDurationSec),
 				);
 			}
 		};
@@ -182,7 +182,6 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 				aria-label="Telemetry real-time playback"
 				className="shrink-0 rounded-xl border border-slate-800/90 bg-slate-900/45 px-3.5 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 select-none"
 			>
-				{/* Transport Buttons */}
 				<div className="flex items-center gap-1.5 shrink-0">
 					<button
 						type="button"
@@ -259,7 +258,6 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 					</button>
 				</div>
 
-				{/* Scrubber & Clocks */}
 				<div className="flex-1 min-w-[200px] flex items-center gap-2.5">
 					<div className="shrink-0 flex items-center gap-1 text-[11px] font-mono tabular-nums">
 						<span ref={clockRef} className="text-slate-100 font-medium">
@@ -278,6 +276,7 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 						aria-label="Playback position"
 						aria-valuemin={0}
 						aria-valuemax={Math.round(totalDurationSec * 10) / 10}
+						aria-valuenow={0}
 						aria-disabled={isUnavailable}
 						onPointerDown={handlePointerDown}
 						onPointerMove={handlePointerMove}
@@ -292,14 +291,14 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 						<div className="relative w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
 							<div
 								ref={fillRef}
-								style={{ width: "0%", backgroundColor: accentColor }}
-								className="absolute inset-y-0 left-0 rounded-full"
+								style={{ backgroundColor: accentColor }}
+								className="absolute inset-y-0 left-0 w-0 rounded-full"
 							/>
 						</div>
 						<div
 							ref={thumbRef}
-							style={{ left: "0%", backgroundColor: accentColor }}
-							className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-full ring-2 ring-slate-950 shadow-sm pointer-events-none"
+							style={{ backgroundColor: accentColor }}
+							className="absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-full ring-2 ring-slate-950 shadow-sm pointer-events-none"
 						/>
 					</div>
 
@@ -318,7 +317,6 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 					)}
 				</div>
 
-				{/* Speed Multiplier Controls */}
 				<div className="ml-auto flex items-center gap-1.5 shrink-0">
 					<span className="hidden md:inline text-[10px] font-semibold uppercase tracking-wider text-slate-500">
 						Speed

@@ -33,7 +33,6 @@ describe("Telemetry Playback Timeline", () => {
 		expect(full).not.toBeNull();
 		expect(full?.startIdx).toBe(0);
 		expect(full?.endIdx).toBe(4);
-		expect(full?.isRealTime).toBe(true);
 		expect(full?.totalDurationSec).toBeCloseTo(5.5, 5);
 		expect(findPlaybackIndexAtTime(full!, 0)).toBe(0);
 		expect(findPlaybackIndexAtTime(full!, 1.49)).toBe(1);
@@ -59,12 +58,10 @@ describe("Telemetry Playback Timeline", () => {
 			3,
 		);
 		const speedTl = buildPlaybackTimeline(speedOnly, "distance_m", "lap_time_s", FULL_SLICE);
-		expect(speedTl?.isRealTime).toBe(true);
 		expect(speedTl?.totalDurationSec).toBeCloseTo(10, 4);
 
 		const bareOnly = makeResult({ x_idx: [0, 1, 2, 3] }, 4);
 		const uniformTl = buildPlaybackTimeline(bareOnly, "x_idx", undefined, FULL_SLICE);
-		expect(uniformTl?.isRealTime).toBe(false);
 		expect(uniformTl?.totalDurationSec).toBe(20);
 
 		const tooShort = buildPlaybackTimeline(makeResult({ x: [1] }, 1), "x", undefined, FULL_SLICE);

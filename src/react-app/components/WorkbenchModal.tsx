@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import {
 	Cpu,
 	Database,
@@ -12,9 +11,9 @@ import {
 	Type,
 	X,
 } from "./icons";
-import type { EngineStatus } from "../db/useDuckDB";
 import {
 	DEFAULT_WORKBENCH_SETTINGS,
+	type EngineStatus,
 	type FontSizePreset,
 	type ThemeMode,
 	type WorkbenchSettings,
@@ -24,11 +23,11 @@ import {
 	buildLegendGradient,
 	type ColormapPreset,
 } from "../utils/colorScales";
+import { useEscapeKey } from "./uiHelpers";
 
 export type ModalTab = "info" | "settings";
 
 interface WorkbenchModalProps {
-	isOpen: boolean;
 	activeTab: ModalTab;
 	onChangeTab: (tab: ModalTab) => void;
 	onClose: () => void;
@@ -71,7 +70,6 @@ const STATUS_META: Record<EngineStatus, { label: string; className: string }> = 
 };
 
 export function WorkbenchModal({
-	isOpen,
 	activeTab,
 	onChangeTab,
 	onClose,
@@ -86,16 +84,7 @@ export function WorkbenchModal({
 	featureBadge,
 	accentColor,
 }: WorkbenchModalProps) {
-	useEffect(() => {
-		if (!isOpen) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [isOpen, onClose]);
-
-	if (!isOpen) return null;
+	useEscapeKey(true, onClose);
 
 	const selectedColormapMeta =
 		COLORMAP_OPTIONS.find((c) => c.id === settings.colormap) ?? COLORMAP_OPTIONS[0];

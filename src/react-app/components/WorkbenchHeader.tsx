@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Check, ChevronDown, Database, Info, Settings } from "./icons";
-import type { EngineStatus } from "../db/useDuckDB";
-import type { DomainId } from "../types/telemetry";
+import type { DomainId, EngineStatus } from "../types/telemetry";
+import { useDismissible } from "./uiHelpers";
 
 export interface DomainTabItem {
 	id: DomainId;
@@ -35,29 +35,8 @@ export function WorkbenchHeader({
 }: WorkbenchHeaderProps) {
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement | null>(null);
-
-	useEffect(() => {
-		if (!isMenuOpen) return;
-
-		const handlePointerDown = (e: PointerEvent) => {
-			if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-				setIsMenuOpen(false);
-			}
-		};
-
-		const handleKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				setIsMenuOpen(false);
-			}
-		};
-
-		document.addEventListener("pointerdown", handlePointerDown);
-		document.addEventListener("keydown", handleKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", handlePointerDown);
-			document.removeEventListener("keydown", handleKeyDown);
-		};
-	}, [isMenuOpen]);
+	const closeMenu = useCallback(() => setIsMenuOpen(false), []);
+	useDismissible(isMenuOpen, menuRef, closeMenu);
 
 	const activeDomain =
 		domains.find((d) => d.id === activeDomainId) ?? domains[0];
@@ -74,7 +53,6 @@ export function WorkbenchHeader({
 	return (
 		<header className="sticky top-0 z-30 shrink-0 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md select-none">
 			<div className="max-w-[1920px] mx-auto px-3 sm:px-4 min-h-12 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
-				{/* Brand & Active Cartridge */}
 				<div className="flex items-center gap-2.5 min-w-0">
 					<img
 						src="/logo.svg"
@@ -105,7 +83,6 @@ export function WorkbenchHeader({
 					</div>
 				</div>
 
-				{/* Dataset Dropdown Switcher */}
 				<div className="flex items-center gap-2 order-3 sm:order-2 w-full sm:w-auto justify-center">
 					<span className="hidden xl:inline text-[11px] font-medium text-slate-500">
 						Dataset
@@ -204,7 +181,6 @@ export function WorkbenchHeader({
 					</div>
 				</div>
 
-				{/* DuckDB Engine Pill + Info + Settings */}
 				<div className="order-2 sm:order-3 flex items-center gap-1.5">
 					<button
 						type="button"

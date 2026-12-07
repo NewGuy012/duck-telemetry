@@ -40,7 +40,7 @@ import {
 	sliceWindowToRange,
 	type SliceWindow,
 } from "./utils/slice";
-import { isReadOnlyStatement } from "./utils/sqlHighlight";
+import { isReadOnlyStatement, READ_ONLY_SQL_ERROR } from "./utils/sqlHighlight";
 import {
 	DEFAULT_WORKBENCH_SETTINGS,
 	type DomainId,
@@ -53,6 +53,7 @@ import {
 } from "./types/telemetry";
 
 type PanelKey = "controls" | "spatial" | "analysis" | "traces" | "sql";
+type ActiveModal = ModalTab | "alerts" | null;
 
 const INITIAL_PANELS: Record<PanelKey, boolean> = {
 	controls: false,
@@ -61,13 +62,6 @@ const INITIAL_PANELS: Record<PanelKey, boolean> = {
 	traces: true,
 	sql: true,
 };
-
-const DOMAIN_TABS: DomainTabItem[] = CARTRIDGES.map((c) => ({
-	id: c.id,
-	name: c.name,
-	codename: c.codename,
-	accentColor: c.accentColor,
-}));
 
 const SETTINGS_STORAGE_KEY = "telemetrysql-settings-v1";
 const VALID_COLORMAPS = new Set<ColormapPreset>(
@@ -186,8 +180,7 @@ export default function App() {
 	const [isQuerying, setIsQuerying] = useState(false);
 	const [panels, setPanels] = useState<Record<PanelKey, boolean>>(INITIAL_PANELS);
 	const [sqlRevision, setSqlRevision] = useState(0);
-	const [modalTab, setModalTab] = useState<ModalTab | null>(null);
-	const [isAlertsModalOpen, setIsAlertsModalOpen] = useState(false);
+	const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 	const [settings, setSettings] = useState<WorkbenchSettings>(loadSavedSettings);
 	const [isPlaying, setIsPlaying] = useState(false);
 	const [hasActiveCursor, setHasActiveCursor] = useState(false);
@@ -218,27 +211,21 @@ export default function App() {
 	const playbackBarRef = useRef<PlaybackBarHandle | null>(null);
 	const playbackElapsedRef = useRef(0);
 	const playbackIndexRef = useRef<number | null>(null);
-	const speedRef = useRef(playbackSpeed);
-	const loopRef = useRef(loopPlayback);
-
-	const isPlayingRef = useRef(isPlaying);
-	const hasActiveCursorRef = useRef(hasActiveCursor);
-
-	useEffect(() => {
-		speedRef.current = playbackSpeed;
-	}, [playbackSpeed]);
+	const playbackRef = useRef({
+		speed: playbackSpeed,
+		loop: loopPlayback,
+		isPlaying,
+		hasActiveCursor,
+	});
 
 	useEffect(() => {
-		loopRef.current = loopPlayback;
-	}, [loopPlayback]);
-
-	useEffect(() => {
-		isPlayingRef.current = isPlaying;
-	}, [isPlaying]);
-
-	useEffect(() => {
-		hasActiveCursorRef.current = hasActiveCursor;
-	}, [hasActiveCursor]);
+		playbackRef.current = {
+			speed: playbackSpeed,
+			loop: loopPlayback,
+			isPlaying,
+			hasActiveCursor,
+		};
+	}, [playbackSpeed, loopPlayback, isPlaying, hasActiveCursor]);
 
 	const syncPlayhead = useCallback((idx: number | null, elapsed: number) => {
 		playbackIndexRef.current = idx;
@@ -254,6 +241,7 @@ export default function App() {
 
 	const handleSelectDomain = useCallback(
 		(id: DomainId) => {
+			if (id === activeDomainId) return;
 			const next = getCartridgeById(id);
 			setActiveDomainId(id);
 			setParams(getDefaultParams(next.controls));
@@ -261,12 +249,12 @@ export default function App() {
 			setCustomSql(null);
 			setQueryResult(null);
 			setQueryError(null);
-			setIsAlertsModalOpen(false);
+			setActiveModal(null);
 			setIsPlaying(false);
 			setHasActiveCursor(false);
 			syncPlayhead(null, 0);
 		},
-		[syncPlayhead],
+		[activeDomainId, syncPlayhead],
 	);
 
 	const cartridgeSql = useMemo(
@@ -307,36 +295,32 @@ export default function App() {
 		return () => window.clearTimeout(timer);
 	}, [status, activeCartridge, activeSql, customSql, ensureCartridgeInit, executeQuery]);
 
-	const handleTraceHover = useCallback((index: number | null) => {
-		if (isPlayingRef.current) return;
-		if (index === null && playbackIndexRef.current !== null) {
-			spatialRef.current?.setHoverIndex(playbackIndexRef.current);
-			tracesRef.current?.setHoverIndex(playbackIndexRef.current);
-			return;
-		}
-		spatialRef.current?.setHoverIndex(index);
-	}, []);
+	const applyHover = useCallback(
+		(target: "spatial" | "traces" | "both", index: number | null) => {
+			if (playbackRef.current.isPlaying) return;
+			if (index === null && playbackIndexRef.current !== null) {
+				spatialRef.current?.setHoverIndex(playbackIndexRef.current);
+				tracesRef.current?.setHoverIndex(playbackIndexRef.current);
+				return;
+			}
+			if (target !== "traces") spatialRef.current?.setHoverIndex(index);
+			if (target !== "spatial") tracesRef.current?.setHoverIndex(index);
+		},
+		[],
+	);
 
-	const handleSpatialHover = useCallback((index: number | null) => {
-		if (isPlayingRef.current) return;
-		if (index === null && playbackIndexRef.current !== null) {
-			spatialRef.current?.setHoverIndex(playbackIndexRef.current);
-			tracesRef.current?.setHoverIndex(playbackIndexRef.current);
-			return;
-		}
-		tracesRef.current?.setHoverIndex(index);
-	}, []);
-
-	const handleSyncHover = useCallback((index: number | null) => {
-		if (isPlayingRef.current) return;
-		if (index === null && playbackIndexRef.current !== null) {
-			spatialRef.current?.setHoverIndex(playbackIndexRef.current);
-			tracesRef.current?.setHoverIndex(playbackIndexRef.current);
-			return;
-		}
-		spatialRef.current?.setHoverIndex(index);
-		tracesRef.current?.setHoverIndex(index);
-	}, []);
+	const handleTraceHover = useCallback(
+		(index: number | null) => applyHover("spatial", index),
+		[applyHover],
+	);
+	const handleSpatialHover = useCallback(
+		(index: number | null) => applyHover("traces", index),
+		[applyHover],
+	);
+	const handleSyncHover = useCallback(
+		(index: number | null) => applyHover("both", index),
+		[applyHover],
+	);
 
 	const handleParamChange = useCallback((id: string, value: number) => {
 		setCustomSql(null);
@@ -352,14 +336,20 @@ export default function App() {
 
 	const handleRunCustomSql = useCallback((sql: string) => {
 		if (!isReadOnlyStatement(sql)) {
-			setQueryError(
-				"Custom SQL allows a single read-only query (SELECT, WITH, VALUES, EXPLAIN, DESCRIBE, SHOW, SUMMARIZE).",
-			);
+			setQueryError(READ_ONLY_SQL_ERROR);
 			return;
 		}
 		setQueryError(null);
 		setCustomSql(sql);
 	}, []);
+
+	const handleExplainQuery = useCallback(
+		async (sql: string) => {
+			await ensureCartridgeInit(activeCartridge.id, activeCartridge.initSql);
+			return explainQuery(sql);
+		},
+		[activeCartridge.id, activeCartridge.initSql, ensureCartridgeInit, explainQuery],
+	);
 
 	const handleToggleSignal = useCallback(
 		(column: string) => {
@@ -395,11 +385,13 @@ export default function App() {
 		() => getThemeAccent(activeCartridge.accentColor, settings.theme),
 		[activeCartridge.accentColor, settings.theme],
 	);
-	const themedDomainTabs = useMemo(
+	const themedDomainTabs: DomainTabItem[] = useMemo(
 		() =>
-			DOMAIN_TABS.map((d) => ({
-				...d,
-				accentColor: getThemeAccent(d.accentColor, settings.theme),
+			CARTRIDGES.map((c) => ({
+				id: c.id,
+				name: c.name,
+				codename: c.codename,
+				accentColor: getThemeAccent(c.accentColor, settings.theme),
 			})),
 		[settings.theme],
 	);
@@ -423,20 +415,14 @@ export default function App() {
 	}, [queryResult, activeCartridge, params, analysisScope, alertRangeFilter]);
 
 	const alertReport = useMemo(() => {
-		if (!isAlertsModalOpen || !queryResult) return null;
+		if (activeModal !== "alerts" || !queryResult) return null;
 		return analyzeCartridgeAlerts(
 			activeCartridge,
 			queryResult,
 			params,
 			alertRangeFilter,
 		);
-	}, [
-		isAlertsModalOpen,
-		activeCartridge,
-		queryResult,
-		params,
-		alertRangeFilter,
-	]);
+	}, [activeModal, activeCartridge, queryResult, params, alertRangeFilter]);
 
 	const playbackTimeline = useMemo(
 		() =>
@@ -460,7 +446,9 @@ export default function App() {
 			syncPlayhead(null, 0);
 			return;
 		}
-		if (!isPlayingRef.current && !hasActiveCursorRef.current) return;
+		if (!playbackRef.current.isPlaying && !playbackRef.current.hasActiveCursor) {
+			return;
+		}
 
 		const curIdx = playbackIndexRef.current;
 		if (
@@ -484,10 +472,11 @@ export default function App() {
 		const step = (now: number) => {
 			const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
 			lastTs = now;
-			let nextElapsed = playbackElapsedRef.current + dtSec * speedRef.current;
+			let nextElapsed =
+				playbackElapsedRef.current + dtSec * playbackRef.current.speed;
 
 			if (nextElapsed >= playbackTimeline.totalDurationSec) {
-				if (loopRef.current) {
+				if (playbackRef.current.loop) {
 					nextElapsed =
 						nextElapsed % Math.max(playbackTimeline.totalDurationSec, 1e-6);
 				} else {
@@ -559,8 +548,7 @@ export default function App() {
 			if (
 				e.code !== "Space" ||
 				e.repeat ||
-				modalTab !== null ||
-				isAlertsModalOpen ||
+				activeModal !== null ||
 				!playbackTimeline
 			) {
 				return;
@@ -582,12 +570,11 @@ export default function App() {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [modalTab, isAlertsModalOpen, playbackTimeline, handleTogglePlay]);
+	}, [activeModal, playbackTimeline, handleTogglePlay]);
 
-	const handleOpenAlerts = useCallback(() => {
+	const openModal = useCallback((modal: Exclude<ActiveModal, null>) => {
 		setIsPlaying(false);
-		setModalTab(null);
-		setIsAlertsModalOpen(true);
+		setActiveModal(modal);
 	}, []);
 
 	const handleFocusAlert = useCallback(
@@ -604,7 +591,7 @@ export default function App() {
 				rangeToSliceWindow(alert.focusStartX, alert.focusEndX, xMin, xMax),
 			);
 			handleSyncHover(alert.peakIndex);
-			setIsAlertsModalOpen(false);
+			setActiveModal(null);
 		},
 		[queryResult, activeCartridge.xColumn, handleSyncHover, syncPlayhead],
 	);
@@ -626,16 +613,8 @@ export default function App() {
 				duckdbVersion={version}
 				latestTimingMs={latestTimingMs}
 				isBusy={isQuerying}
-				onOpenInfo={() => {
-					setIsPlaying(false);
-					setIsAlertsModalOpen(false);
-					setModalTab("info");
-				}}
-				onOpenSettings={() => {
-					setIsPlaying(false);
-					setIsAlertsModalOpen(false);
-					setModalTab("settings");
-				}}
+				onOpenInfo={() => openModal("info")}
+				onOpenSettings={() => openModal("settings")}
 			/>
 
 			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-4 pb-6 flex flex-col gap-3.5 sm:gap-4">
@@ -715,7 +694,7 @@ export default function App() {
 								onToggleOpen={() => togglePanel("spatial")}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleSpatialHover}
-								onOpenAlerts={handleOpenAlerts}
+								onOpenAlerts={() => openModal("alerts")}
 								isPlaying={effectivePlaying}
 								isLoading={isBusyLoading}
 							/>
@@ -802,31 +781,32 @@ export default function App() {
 									setCustomSql(null);
 									setQueryError(null);
 								}}
-								onExplain={explainQuery}
+								onExplain={handleExplainQuery}
 							/>
 						</section>
 					</div>
 				</main>
 			</div>
 
-			<WorkbenchModal
-				isOpen={modalTab !== null}
-				activeTab={modalTab ?? "info"}
-				onChangeTab={setModalTab}
-				onClose={() => setModalTab(null)}
-				settings={settings}
-				onChangeSettings={setSettings}
-				engineStatus={status}
-				duckdbVersion={version}
-				latestTimingMs={latestTimingMs}
-				rowCount={queryResult?.rowCount ?? null}
-				activeDomainName={activeCartridge.name}
-				activeCodename={activeCartridge.codename}
-				featureBadge={activeCartridge.featureBadge}
-				accentColor={displayAccentColor}
-			/>
+			{(activeModal === "info" || activeModal === "settings") && (
+				<WorkbenchModal
+					activeTab={activeModal}
+					onChangeTab={setActiveModal}
+					onClose={() => setActiveModal(null)}
+					settings={settings}
+					onChangeSettings={setSettings}
+					engineStatus={status}
+					duckdbVersion={version}
+					latestTimingMs={latestTimingMs}
+					rowCount={queryResult?.rowCount ?? null}
+					activeDomainName={activeCartridge.name}
+					activeCodename={activeCartridge.codename}
+					featureBadge={activeCartridge.featureBadge}
+					accentColor={displayAccentColor}
+				/>
+			)}
 
-			{isAlertsModalOpen && alertReport && (
+			{activeModal === "alerts" && alertReport && (
 				<AlertsModal
 					report={alertReport}
 					flagLabel={activeCartridge.spatial.flagLabel ?? "alerts"}
@@ -836,7 +816,7 @@ export default function App() {
 					activeSliceRange={alertRangeFilter}
 					onResetSlice={() => setSliceWindow(FULL_SLICE)}
 					onFocusAlert={handleFocusAlert}
-					onClose={() => setIsAlertsModalOpen(false)}
+					onClose={() => setActiveModal(null)}
 				/>
 			)}
 		</div>
