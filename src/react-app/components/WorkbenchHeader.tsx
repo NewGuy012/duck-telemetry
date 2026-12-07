@@ -84,10 +84,10 @@ export function WorkbenchHeader({
 				</div>
 
 				<div className="flex items-center gap-2 order-3 sm:order-2 w-full sm:w-auto justify-center">
-					<span className="hidden xl:inline text-[11px] font-medium text-slate-500">
-						Dataset
+					<span className="text-[11px] font-medium text-slate-400 shrink-0 whitespace-nowrap">
+						Domain:
 					</span>
-					<div ref={menuRef} className="relative w-full sm:w-auto">
+					<div ref={menuRef} className="relative flex-1 sm:flex-initial min-w-0 sm:w-auto">
 						<button
 							type="button"
 							onClick={() => setIsMenuOpen((o) => !o)}

@@ -11,11 +11,30 @@ import { EngineersAnalysis } from "../EngineersAnalysis";
 import { Activity } from "../icons";
 import { PlaybackBar } from "../PlaybackBar";
 import { findNearestXIndex, isMonotonicAscending } from "../uiHelpers";
+import { WorkbenchHeader } from "../WorkbenchHeader";
 
 const noop = () => {};
 
 describe("UI Components & Canvas Helpers", () => {
 	test("renders panel headers, controls, and playback bar cleanly", () => {
+		const headerHtml = renderToStaticMarkup(
+			createElement(WorkbenchHeader, {
+				domains: [
+					{ id: "ev", name: "EV Battery", codename: "ThermalLab", accentColor: "#34d399" },
+				],
+				activeDomainId: "ev",
+				onSelectDomain: noop,
+				engineStatus: "ready",
+				duckdbVersion: "v2.0.1",
+				latestTimingMs: 12.3,
+				onOpenInfo: noop,
+				onOpenSettings: noop,
+			}),
+		);
+		expect(headerHtml).toContain("Domain:");
+		expect(headerHtml).toContain("EV Battery");
+		expect(headerHtml).not.toContain("hidden xl:inline");
+
 		const panelHtml = renderToStaticMarkup(
 			createElement(CollapsiblePanel, {
 				titleId: "t",
