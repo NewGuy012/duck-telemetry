@@ -159,9 +159,9 @@ export function StackedTraces({
 		}
 
 		const count = activeTraces.length;
-		const topPadPct = 5;
-		const bottomPadPct = 7;
-		const gapPct = 4.2;
+		const topPadPct = 7;
+		const bottomPadPct = 8;
+		const gapPct = 6.2;
 		const usablePct = 100 - topPadPct - bottomPadPct - gapPct * (count - 1);
 		const eachHeightPct = usablePct / count;
 
@@ -186,7 +186,7 @@ export function StackedTraces({
 			titles.push({
 				text: `${trace.label}${trace.unit ? ` (${trace.unit})` : ""}`,
 				left: 56,
-				top: `${Math.max(0.5, topPct - 3.0).toFixed(2)}%`,
+				top: `${Math.max(0.5, topPct - 4.2).toFixed(2)}%`,
 				textStyle: {
 					color: "#94a3b8",
 					fontSize: 11,
@@ -226,8 +226,9 @@ export function StackedTraces({
 			yAxes.push({
 				type: "value",
 				gridIndex: i,
-				min: trace.yMin ?? "dataMin",
-				max: trace.yMax ?? "dataMax",
+				scale: true,
+				min: trace.yMin,
+				max: trace.yMax,
 				splitNumber: 3,
 				axisLine: { show: false },
 				axisTick: { show: false },

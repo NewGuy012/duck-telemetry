@@ -1,8 +1,14 @@
 import type { DomainConfig, DomainId } from "../types/telemetry";
+import { aerospaceCartridge } from "./aerospace";
+import { evCartridge } from "./ev";
 import { motorsportCartridge } from "./motorsport";
 
-export const CARTRIDGES: DomainConfig[] = [motorsportCartridge];
+export const CARTRIDGES: DomainConfig[] = [
+	motorsportCartridge,
+	aerospaceCartridge,
+	evCartridge,
+];
 
-export function getCartridgeById(id: DomainId): DomainConfig | undefined {
-	return CARTRIDGES.find((c) => c.id === id);
+export function getCartridgeById(id: DomainId): DomainConfig {
+	return CARTRIDGES.find((c) => c.id === id) ?? CARTRIDGES[0];
 }

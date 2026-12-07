@@ -193,7 +193,7 @@ export function GlassCockpit({
 
 			{/* Collapsible Drawer Body */}
 			{isOpen && (
-				<div className="h-60 border-t border-slate-800/80 bg-slate-900/30 flex flex-col">
+				<div className="h-52 border-t border-slate-800/80 bg-slate-900/30 flex flex-col">
 					{/* Drawer Tab & Action Bar */}
 					<div className="h-9 shrink-0 border-b border-slate-800/80 px-4 flex items-center justify-between gap-3">
 						<div className="flex items-center gap-1">

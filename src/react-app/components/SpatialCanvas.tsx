@@ -213,8 +213,13 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					ctx.lineTo(pt.px, pt.py);
 				}
 			}
-			if (config.closedLoop && started) {
-				ctx.closePath();
+			if (config.closedLoop && started && n > 2) {
+				const dxClose = Number(xArr[n - 1]) - Number(xArr[0]);
+				const dyClose = Number(yArr[n - 1]) - Number(yArr[0]);
+				const gap = Math.hypot(dxClose, dyClose);
+				if (gap < Math.max(spanX, spanY) * 0.08) {
+					ctx.closePath();
+				}
 			}
 			ctx.strokeStyle = "rgba(30, 41, 59, 0.7)";
 			ctx.lineWidth = 6;
