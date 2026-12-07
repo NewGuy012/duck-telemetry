@@ -6,13 +6,18 @@ import {
 	type PointerEvent,
 } from "react";
 import { Hand, RotateCcw, Scan } from "lucide-react";
+import {
+	clamp,
+	clampSliceWindow,
+	FULL_SLICE,
+	isSliceActive,
+	MIN_SLICE_SPAN_PCT,
+	sliceWindowToRange,
+	type SliceWindow,
+} from "../utils/slice";
 
+export type { SliceWindow };
 export type ChartInteractionMode = "zoom" | "pan";
-
-export interface SliceWindow {
-	startPct: number;
-	endPct: number;
-}
 
 interface TimeSliceBarProps {
 	xLabel: string;
@@ -27,11 +32,27 @@ interface TimeSliceBarProps {
 	onChangeMode: (mode: ChartInteractionMode) => void;
 }
 
-const MIN_SPAN_PCT = 0.5;
+type DragKind = "start" | "end" | "pan";
 
-function clamp(v: number, lo: number, hi: number): number {
-	return Math.min(hi, Math.max(lo, v));
-}
+const MODE_BUTTONS: ReadonlyArray<{
+	mode: ChartInteractionMode;
+	label: string;
+	title: string;
+	Icon: typeof Scan;
+}> = [
+	{
+		mode: "zoom",
+		label: "Box Zoom mode",
+		title: "Box Zoom: drag on chart to zoom into region",
+		Icon: Scan,
+	},
+	{
+		mode: "pan",
+		label: "Pan mode",
+		title: "Pan: drag on chart to pan horizontally",
+		Icon: Hand,
+	},
+];
 
 function formatAxisVal(v: number): string {
 	return Number.isFinite(v)
@@ -40,8 +61,6 @@ function formatAxisVal(v: number): string {
 			: v.toFixed(1)
 		: "0";
 }
-
-type DragKind = "start" | "end" | "pan";
 
 export function TimeSliceBar({
 	xLabel,
@@ -64,15 +83,12 @@ export function TimeSliceBar({
 		initEnd: number;
 	} | null>(null);
 
-	const [editingField, setEditingField] = useState<"start" | "end" | null>(
-		null,
-	);
+	const [editingField, setEditingField] = useState<"start" | "end" | null>(null);
 	const [draftText, setDraftText] = useState("");
 
 	const spanX = Math.max(xMax - xMin, 1e-6);
-	const startVal = xMin + (sliceWindow.startPct / 100) * spanX;
-	const endVal = xMin + (sliceWindow.endPct / 100) * spanX;
-	const isSliced = sliceWindow.startPct > 0.05 || sliceWindow.endPct < 99.95;
+	const { startVal, endVal } = sliceWindowToRange(sliceWindow, xMin, xMax);
+	const isSliced = isSliceActive(sliceWindow);
 
 	const commitInput = (field: "start" | "end") => {
 		const parsed = Number(draftText);
@@ -81,27 +97,25 @@ export function TimeSliceBar({
 
 		const pct = clamp(((parsed - xMin) / spanX) * 100, 0, 100);
 		if (field === "start") {
-			const nextStart = Math.min(pct, sliceWindow.endPct - MIN_SPAN_PCT);
-			onChangeSlice({
-				startPct: clamp(nextStart, 0, 100 - MIN_SPAN_PCT),
-				endPct: sliceWindow.endPct,
-			});
+			const nextStart = clamp(
+				Math.min(pct, sliceWindow.endPct - MIN_SLICE_SPAN_PCT),
+				0,
+				100 - MIN_SLICE_SPAN_PCT,
+			);
+			onChangeSlice({ startPct: nextStart, endPct: sliceWindow.endPct });
 		} else {
-			const nextEnd = Math.max(pct, sliceWindow.startPct + MIN_SPAN_PCT);
-			onChangeSlice({
-				startPct: sliceWindow.startPct,
-				endPct: clamp(nextEnd, MIN_SPAN_PCT, 100),
-			});
+			const nextEnd = clamp(
+				Math.max(pct, sliceWindow.startPct + MIN_SLICE_SPAN_PCT),
+				MIN_SLICE_SPAN_PCT,
+				100,
+			);
+			onChangeSlice({ startPct: sliceWindow.startPct, endPct: nextEnd });
 		}
 	};
 
-	const handleInputKeyDown = (
-		e: KeyboardEvent<HTMLInputElement>,
-		field: "start" | "end",
-	) => {
+	const handleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Enter") {
 			e.currentTarget.blur();
-			commitInput(field);
 		} else if (e.key === "Escape") {
 			setEditingField(null);
 		}
@@ -109,12 +123,10 @@ export function TimeSliceBar({
 
 	const startDrag = useCallback(
 		(e: PointerEvent<HTMLElement>, kind: DragKind) => {
-			if (disabled) return;
-			const track = trackRef.current;
-			if (!track) return;
+			if (disabled || !trackRef.current) return;
 			e.stopPropagation();
 			e.currentTarget.setPointerCapture(e.pointerId);
-			const rect = track.getBoundingClientRect();
+			const rect = trackRef.current.getBoundingClientRect();
 			dragRef.current = {
 				kind,
 				originX: e.clientX,
@@ -137,19 +149,19 @@ export function TimeSliceBar({
 				const nextStart = clamp(drag.initStart + deltaPct, 0, 100 - span);
 				onChangeSlice({ startPct: nextStart, endPct: nextStart + span });
 			} else if (drag.kind === "start") {
-				const nextStart = clamp(
-					drag.initStart + deltaPct,
-					0,
-					drag.initEnd - MIN_SPAN_PCT,
+				onChangeSlice(
+					clampSliceWindow(
+						Math.min(drag.initStart + deltaPct, drag.initEnd - MIN_SLICE_SPAN_PCT),
+						drag.initEnd,
+					),
 				);
-				onChangeSlice({ startPct: nextStart, endPct: drag.initEnd });
 			} else {
-				const nextEnd = clamp(
-					drag.initEnd + deltaPct,
-					drag.initStart + MIN_SPAN_PCT,
-					100,
+				onChangeSlice(
+					clampSliceWindow(
+						drag.initStart,
+						Math.max(drag.initEnd + deltaPct, drag.initStart + MIN_SLICE_SPAN_PCT),
+					),
 				);
-				onChangeSlice({ startPct: drag.initStart, endPct: nextEnd });
 			}
 		},
 		[onChangeSlice],
@@ -164,10 +176,8 @@ export function TimeSliceBar({
 	}, []);
 
 	const handleTrackClick = (e: PointerEvent<HTMLDivElement>) => {
-		if (disabled || dragRef.current) return;
-		const track = trackRef.current;
-		if (!track) return;
-		const rect = track.getBoundingClientRect();
+		if (disabled || dragRef.current || !trackRef.current) return;
+		const rect = trackRef.current.getBoundingClientRect();
 		const clickPct = clamp(((e.clientX - rect.left) / rect.width) * 100, 0, 100);
 		const span = sliceWindow.endPct - sliceWindow.startPct;
 		if (span >= 99.9) return;
@@ -175,32 +185,34 @@ export function TimeSliceBar({
 		onChangeSlice({ startPct: nextStart, endPct: nextStart + span });
 	};
 
+	const renderBoundInput = (field: "start" | "end", val: number) => (
+		<input
+			type="text"
+			inputMode="decimal"
+			disabled={disabled}
+			title={`Slice ${field} (${xLabel} in ${xUnit})`}
+			aria-label={`${xLabel} slice ${field} (${xUnit})`}
+			value={editingField === field ? draftText : formatAxisVal(val)}
+			onFocus={() => {
+				setEditingField(field);
+				setDraftText(formatAxisVal(val));
+			}}
+			onChange={(e) => setDraftText(e.target.value)}
+			onBlur={() => commitInput(field)}
+			onKeyDown={handleInputKeyDown}
+			className="w-13 shrink-0 rounded border border-slate-800 bg-slate-950 px-1 py-0.5 text-center font-mono text-[10px] tabular-nums text-slate-200 focus:border-cyan-500/60 focus:outline-none disabled:opacity-50"
+		/>
+	);
+
 	return (
 		<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/35 px-3.5 py-1.5 flex items-center gap-2 select-none">
-			{/* Start input */}
-			<input
-				type="text"
-				inputMode="decimal"
-				disabled={disabled}
-				title={`Slice start (${xLabel} in ${xUnit})`}
-				aria-label={`${xLabel} slice start (${xUnit})`}
-				value={editingField === "start" ? draftText : formatAxisVal(startVal)}
-				onFocus={() => {
-					setEditingField("start");
-					setDraftText(formatAxisVal(startVal));
-				}}
-				onChange={(e) => setDraftText(e.target.value)}
-				onBlur={() => commitInput("start")}
-				onKeyDown={(e) => handleInputKeyDown(e, "start")}
-				className="w-13 shrink-0 rounded border border-slate-800 bg-slate-950 px-1 py-0.5 text-center font-mono text-[10px] tabular-nums text-slate-200 focus:border-cyan-500/60 focus:outline-none disabled:opacity-50"
-			/>
+			{renderBoundInput("start", startVal)}
 
-			{/* Interactive Dual-Handle Slice & Pan Scrubber */}
 			<div
 				ref={trackRef}
 				onPointerDown={handleTrackClick}
 				onDoubleClick={() => {
-					if (!disabled) onChangeSlice({ startPct: 0, endPct: 100 });
+					if (!disabled) onChangeSlice(FULL_SLICE);
 				}}
 				title="Drag handles to slice · Drag middle to pan · Double-click to reset"
 				className="relative flex-1 min-w-[70px] h-4 rounded border border-slate-800 bg-slate-950/90 overflow-hidden cursor-pointer"
@@ -221,86 +233,55 @@ export function TimeSliceBar({
 					<span className="text-[9px] font-mono tabular-nums text-slate-200/90 pointer-events-none truncate px-2">
 						{Math.round(sliceWindow.endPct - sliceWindow.startPct)}%
 					</span>
-
-					<div
-						onPointerDown={(e) => startDrag(e, "start")}
-						onPointerMove={moveDrag}
-						onPointerUp={endDrag}
-						onPointerCancel={endDrag}
-						style={{ backgroundColor: accentColor }}
-						className="absolute left-0 inset-y-0 w-1.5 cursor-ew-resize opacity-85 hover:opacity-100"
-					/>
-					<div
-						onPointerDown={(e) => startDrag(e, "end")}
-						onPointerMove={moveDrag}
-						onPointerUp={endDrag}
-						onPointerCancel={endDrag}
-						style={{ backgroundColor: accentColor }}
-						className="absolute right-0 inset-y-0 w-1.5 cursor-ew-resize opacity-85 hover:opacity-100"
-					/>
+					{(["start", "end"] as const).map((kind) => (
+						<div
+							key={kind}
+							onPointerDown={(e) => startDrag(e, kind)}
+							onPointerMove={moveDrag}
+							onPointerUp={endDrag}
+							onPointerCancel={endDrag}
+							style={{ backgroundColor: accentColor }}
+							className={`absolute ${
+								kind === "start" ? "left-0" : "right-0"
+							} inset-y-0 w-1.5 cursor-ew-resize opacity-85 hover:opacity-100`}
+						/>
+					))}
 				</div>
 			</div>
 
-			{/* End input + unit */}
 			<div className="flex items-center gap-1 shrink-0">
-				<input
-					type="text"
-					inputMode="decimal"
-					disabled={disabled}
-					title={`Slice end (${xLabel} in ${xUnit})`}
-					aria-label={`${xLabel} slice end (${xUnit})`}
-					value={editingField === "end" ? draftText : formatAxisVal(endVal)}
-					onFocus={() => {
-						setEditingField("end");
-						setDraftText(formatAxisVal(endVal));
-					}}
-					onChange={(e) => setDraftText(e.target.value)}
-					onBlur={() => commitInput("end")}
-					onKeyDown={(e) => handleInputKeyDown(e, "end")}
-					className="w-13 rounded border border-slate-800 bg-slate-950 px-1 py-0.5 text-center font-mono text-[10px] tabular-nums text-slate-200 focus:border-cyan-500/60 focus:outline-none disabled:opacity-50"
-				/>
+				{renderBoundInput("end", endVal)}
 				<span className="text-[10px] font-mono text-slate-500">{xUnit}</span>
 			</div>
 
-			{/* Compact Drag Mode Toggle */}
 			<div
 				role="group"
 				aria-label="Chart drag mode"
 				className="inline-flex items-center rounded border border-slate-800 bg-slate-950/80 p-0.5 shrink-0"
 			>
-				<button
-					type="button"
-					onClick={() => onChangeMode("zoom")}
-					title="Box Zoom: drag on chart to zoom into region"
-					aria-label="Box Zoom mode"
-					className={`rounded p-1 transition-colors cursor-pointer ${
-						interactionMode === "zoom"
-							? "bg-slate-800 text-slate-100"
-							: "text-slate-400 hover:text-slate-200"
-					}`}
-				>
-					<Scan className="h-3 w-3" />
-				</button>
-				<button
-					type="button"
-					onClick={() => onChangeMode("pan")}
-					title="Pan: drag on chart to pan horizontally"
-					aria-label="Pan mode"
-					className={`rounded p-1 transition-colors cursor-pointer ${
-						interactionMode === "pan"
-							? "bg-slate-800 text-slate-100"
-							: "text-slate-400 hover:text-slate-200"
-					}`}
-				>
-					<Hand className="h-3 w-3" />
-				</button>
+				{MODE_BUTTONS.map(({ mode, label, title, Icon }) => (
+					<button
+						key={mode}
+						type="button"
+						aria-pressed={interactionMode === mode}
+						onClick={() => onChangeMode(mode)}
+						title={title}
+						aria-label={label}
+						className={`rounded p-1 transition-colors cursor-pointer ${
+							interactionMode === mode
+								? "bg-slate-800 text-slate-100"
+								: "text-slate-400 hover:text-slate-200"
+						}`}
+					>
+						<Icon className="h-3 w-3" />
+					</button>
+				))}
 			</div>
 
-			{/* Compact Reset */}
 			<button
 				type="button"
 				disabled={disabled || !isSliced}
-				onClick={() => onChangeSlice({ startPct: 0, endPct: 100 })}
+				onClick={() => onChangeSlice(FULL_SLICE)}
 				title="Reset slice & zoom (or double-click any chart)"
 				aria-label="Reset slice and zoom"
 				className={`shrink-0 rounded border p-1 transition-colors ${

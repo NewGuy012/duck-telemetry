@@ -30,20 +30,6 @@
 		color: var(--color-slate-100);
 	}
 
-	:root.dark select,
-	:root.dark option,
-	:root.dark textarea,
-	:root.dark input {
-		color-scheme: dark;
-	}
-
-	:root.light select,
-	:root.light option,
-	:root.light textarea,
-	:root.light input {
-		color-scheme: light;
-	}
-
 	select option {
 		background-color: var(--color-slate-900);
 		color: var(--color-slate-100);

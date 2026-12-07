@@ -11,17 +11,15 @@ import {
 	StackedTraces,
 	type StackedTracesHandle,
 } from "./components/StackedTraces";
-import type { SliceWindow } from "./components/TimeSliceBar";
-import {
-	WorkbenchHeader,
-	type DomainTabItem,
-} from "./components/WorkbenchHeader";
+import { WorkbenchHeader, type DomainTabItem } from "./components/WorkbenchHeader";
 import { WorkbenchModal, type ModalTab } from "./components/WorkbenchModal";
 import { CARTRIDGES, getCartridgeById } from "./cartridges";
+import { getDefaultParams } from "./cartridges/analysisHelpers";
 import { COLORMAP_OPTIONS, type ColormapPreset } from "./utils/colorScales";
+import { FULL_SLICE, type SliceWindow } from "./utils/slice";
+import { isReadOnlyStatement } from "./utils/sqlHighlight";
 import {
 	DEFAULT_WORKBENCH_SETTINGS,
-	type ControlDef,
 	type DomainId,
 	type FontSizePreset,
 	type QueryResult,
@@ -30,6 +28,16 @@ import {
 	type WorkbenchSettings,
 } from "./types/telemetry";
 
+type PanelKey = "controls" | "spatial" | "analysis" | "traces" | "sql";
+
+const INITIAL_PANELS: Record<PanelKey, boolean> = {
+	controls: false,
+	spatial: true,
+	analysis: true,
+	traces: true,
+	sql: true,
+};
+
 const DOMAIN_TABS: DomainTabItem[] = CARTRIDGES.map((c) => ({
 	id: c.id,
 	name: c.name,
@@ -37,7 +45,6 @@ const DOMAIN_TABS: DomainTabItem[] = CARTRIDGES.map((c) => ({
 	accentColor: c.accentColor,
 }));
 
-const FULL_SLICE: SliceWindow = { startPct: 0, endPct: 100 };
 const SETTINGS_STORAGE_KEY = "telemetrysql-settings-v1";
 const VALID_COLORMAPS = new Set<ColormapPreset>(
 	COLORMAP_OPTIONS.map((c) => c.id),
@@ -47,7 +54,8 @@ function loadSavedSettings(): WorkbenchSettings {
 	try {
 		const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
 		if (!raw) return DEFAULT_WORKBENCH_SETTINGS;
-		const parsed = JSON.parse(raw) as Partial<WorkbenchSettings>;
+		const parsed = JSON.parse(raw) as Partial<WorkbenchSettings> | null;
+		if (!parsed || typeof parsed !== "object") return DEFAULT_WORKBENCH_SETTINGS;
 		const theme: ThemeMode = parsed.theme === "light" ? "light" : "dark";
 		const fontSize: FontSizePreset =
 			parsed.fontSize === "sm" || parsed.fontSize === "lg"
@@ -65,18 +73,11 @@ function loadSavedSettings(): WorkbenchSettings {
 
 function getThemeAccent(hex: string, theme: ThemeMode): string {
 	if (theme === "dark" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return hex;
-	const r = Math.round(Number.parseInt(hex.slice(1, 3), 16) * 0.65);
-	const g = Math.round(Number.parseInt(hex.slice(3, 5), 16) * 0.65);
-	const b = Math.round(Number.parseInt(hex.slice(5, 7), 16) * 0.65);
-	return `rgb(${r}, ${g}, ${b})`;
-}
-
-function getDefaultParams(controls: ControlDef[]): Record<string, number> {
-	const out: Record<string, number> = {};
-	for (const ctrl of controls) {
-		out[ctrl.id] = ctrl.defaultValue;
-	}
-	return out;
+	const scale = (slice: string) =>
+		Math.round(Number.parseInt(slice, 16) * 0.65)
+			.toString(16)
+			.padStart(2, "0");
+	return `#${scale(hex.slice(1, 3))}${scale(hex.slice(3, 5))}${scale(hex.slice(5, 7))}`;
 }
 
 function getDefaultSignalColumns(traces: TraceDef[]): string[] {
@@ -87,42 +88,45 @@ function getDefaultSignalColumns(traces: TraceDef[]): string[] {
 
 function createInitialSignalSelection(): Record<DomainId, string[]> {
 	const out = {} as Record<DomainId, string[]>;
-	for (const c of CARTRIDGES) {
-		out[c.id] = getDefaultSignalColumns(c.traces);
-	}
+	for (const c of CARTRIDGES) out[c.id] = getDefaultSignalColumns(c.traces);
 	return out;
 }
 
 function getColumnWrapperClass(
 	hasOpenPanel: boolean,
+	bothOpen: boolean,
 	isTwoCol: boolean,
 	isControlsOpen: boolean,
 ): string {
 	if (!hasOpenPanel) return "shrink-0 flex flex-col gap-3 min-w-0";
-	if (isTwoCol) {
-		return isControlsOpen
-			? "flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-10.5rem))]"
-			: "flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-7.75rem))]";
-	}
-	return isControlsOpen
-		? "flex-1 md:flex-none flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-16.75rem))]"
-		: "flex-1 md:flex-none flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-14rem))]";
+	const offset = isTwoCol
+		? isControlsOpen
+			? "10.5rem"
+			: "7.75rem"
+		: isControlsOpen
+			? "13rem"
+			: "10.25rem";
+	const minHeight = bothOpen
+		? `md:min-h-[max(560px,calc(100vh-${offset}))]`
+		: `md:min-h-[calc(100vh-${offset})]`;
+	const sizeClass = isTwoCol ? "md:h-full" : "flex-1";
+	return `${sizeClass} flex flex-col gap-3 min-w-0 ${minHeight}`;
 }
 
-function getTopSectionClass(isOpen: boolean, partnerOpen: boolean): string {
+function getSectionClass(
+	slot: "top" | "bottom",
+	isOpen: boolean,
+	partnerOpen: boolean,
+): string {
 	if (!isOpen) return "shrink-0 flex flex-col min-w-0";
-	if (partnerOpen) {
-		return "flex flex-col h-[390px] sm:h-[420px] md:h-auto md:flex-[3] md:min-h-[340px] min-w-0";
+	if (slot === "top") {
+		return partnerOpen
+			? "flex flex-col h-[390px] sm:h-[420px] md:h-auto md:flex-[3] md:min-h-[340px] min-w-0"
+			: "flex-1 flex flex-col h-[460px] md:h-auto md:min-h-[420px] min-w-0";
 	}
-	return "flex-1 flex flex-col h-[460px] md:h-auto md:min-h-[420px] min-w-0";
-}
-
-function getBottomSectionClass(isOpen: boolean, partnerOpen: boolean): string {
-	if (!isOpen) return "shrink-0 flex flex-col min-w-0";
-	if (partnerOpen) {
-		return "flex flex-col h-[240px] md:h-auto md:flex-[2] md:min-h-[208px] min-w-0";
-	}
-	return "flex-1 flex flex-col min-h-[340px] md:h-auto min-w-0";
+	return partnerOpen
+		? "flex flex-col h-[240px] md:h-auto md:flex-[2] md:min-h-[208px] min-w-0"
+		: "flex-1 flex flex-col min-h-[340px] md:h-auto min-w-0";
 }
 
 export default function App() {
@@ -154,17 +158,11 @@ export default function App() {
 	const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
 	const [queryError, setQueryError] = useState<string | null>(null);
 	const [isQuerying, setIsQuerying] = useState(false);
-	const [isControlsOpen, setIsControlsOpen] = useState(false);
-	const [isSpatialOpen, setIsSpatialOpen] = useState(true);
-	const [isAnalysisOpen, setIsAnalysisOpen] = useState(true);
-	const [isTracesOpen, setIsTracesOpen] = useState(true);
-	const [isSqlOpen, setIsSqlOpen] = useState(true);
+	const [panels, setPanels] = useState<Record<PanelKey, boolean>>(INITIAL_PANELS);
 	const [sqlRevision, setSqlRevision] = useState(0);
 	const [modalTab, setModalTab] = useState<ModalTab | null>(null);
-	const [settings, setSettings] =
-		useState<WorkbenchSettings>(loadSavedSettings);
+	const [settings, setSettings] = useState<WorkbenchSettings>(loadSavedSettings);
 
-	// Sync theme class, root font-size, and persisted settings
 	useEffect(() => {
 		const root = document.documentElement;
 		root.classList.toggle("dark", settings.theme === "dark");
@@ -176,18 +174,19 @@ export default function App() {
 					? "18px"
 					: "16px";
 		try {
-			window.localStorage.setItem(
-				SETTINGS_STORAGE_KEY,
-				JSON.stringify(settings),
-			);
+			window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
 		} catch {
-			// Ignore storage errors in private contexts
+			// Ignore storage errors in private contexts.
 		}
 	}, [settings]);
 
 	const requestIdRef = useRef(0);
 	const spatialRef = useRef<SpatialCanvasHandle | null>(null);
 	const tracesRef = useRef<StackedTracesHandle | null>(null);
+
+	const togglePanel = useCallback((key: PanelKey) => {
+		setPanels((prev) => ({ ...prev, [key]: !prev[key] }));
+	}, []);
 
 	const handleSelectDomain = useCallback((id: DomainId) => {
 		const next = getCartridgeById(id);
@@ -208,11 +207,8 @@ export default function App() {
 
 	const activeSql = customSql ?? cartridgeSql;
 
-	// Initialize cartridge tables on first activation and execute active SQL
 	useEffect(() => {
-		if (status !== "ready" || !activeSql) {
-			return;
-		}
+		if (status !== "ready" || !activeSql) return;
 
 		const currentId = ++requestIdRef.current;
 		const cartridge = activeCartridge;
@@ -240,14 +236,7 @@ export default function App() {
 		}, debounceMs);
 
 		return () => window.clearTimeout(timer);
-	}, [
-		status,
-		activeCartridge,
-		activeSql,
-		customSql,
-		ensureCartridgeInit,
-		executeQuery,
-	]);
+	}, [status, activeCartridge, activeSql, customSql, ensureCartridgeInit, executeQuery]);
 
 	const handleTraceHover = useCallback((index: number | null) => {
 		spatialRef.current?.setHoverIndex(index);
@@ -274,12 +263,22 @@ export default function App() {
 		setParams(getDefaultParams(activeCartridge.controls));
 	}, [activeCartridge]);
 
+	const handleRunCustomSql = useCallback((sql: string) => {
+		if (!isReadOnlyStatement(sql)) {
+			setQueryError(
+				"Custom SQL allows a single read-only query (SELECT, WITH, VALUES, EXPLAIN, DESCRIBE, SHOW, SUMMARIZE).",
+			);
+			return;
+		}
+		setQueryError(null);
+		setCustomSql(sql);
+	}, []);
+
 	const handleToggleSignal = useCallback(
 		(column: string) => {
 			setSelectedSignalsByDomain((prev) => {
 				const current = prev[activeDomainId] ?? [];
-				const exists = current.includes(column);
-				const next = exists
+				const next = current.includes(column)
 					? current.filter((c) => c !== column)
 					: [...current, column];
 				return { ...prev, [activeDomainId]: next };
@@ -322,20 +321,10 @@ export default function App() {
 		return activeCartridge.analyzeResults(queryResult, params);
 	}, [queryResult, activeCartridge, params]);
 
-	const hasLeftOpen = isSpatialOpen || isAnalysisOpen;
-	const hasRightOpen = isTracesOpen || isSqlOpen;
+	const hasLeftOpen = panels.spatial || panels.analysis;
+	const hasRightOpen = panels.traces || panels.sql;
 	const isTwoCol = hasLeftOpen && hasRightOpen;
-
-	const leftColClass = getColumnWrapperClass(
-		hasLeftOpen,
-		isTwoCol,
-		isControlsOpen,
-	);
-	const rightColClass = getColumnWrapperClass(
-		hasRightOpen,
-		isTwoCol,
-		isControlsOpen,
-	);
+	const topAlertError = initError ?? (!panels.sql ? queryError : null);
 
 	return (
 		<div className="min-h-screen w-full flex flex-col bg-slate-950 text-slate-100">
@@ -357,23 +346,22 @@ export default function App() {
 					accentColor={displayAccentColor}
 					controls={activeCartridge.controls}
 					values={params}
-					isOpen={isControlsOpen}
-					onToggleOpen={() => setIsControlsOpen((o) => !o)}
+					isOpen={panels.controls}
+					onToggleOpen={() => togglePanel("controls")}
 					onChange={handleParamChange}
 					onReset={handleResetParams}
 					disabled={status !== "ready"}
 				/>
 
-				{(initError || queryError) && (
+				{topAlertError && (
 					<div
 						role="alert"
 						className="rounded-xl border border-rose-500/35 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-2 text-xs text-rose-700 dark:text-rose-200 font-mono truncate"
 					>
-						{initError ?? queryError}
+						{topAlertError}
 					</div>
 				)}
 
-				{/* Collapsible Two-Column Workbench */}
 				<main
 					className={
 						isTwoCol
@@ -381,11 +369,17 @@ export default function App() {
 							: "flex-1 flex flex-col gap-3"
 					}
 				>
-					{/* Left Column: Spatial View + Engineer's Analysis */}
-					<div className={leftColClass}>
+					<div
+						className={getColumnWrapperClass(
+							hasLeftOpen,
+							panels.spatial && panels.analysis,
+							isTwoCol,
+							panels.controls,
+						)}
+					>
 						<section
 							aria-labelledby="spatial-section-title"
-							className={getTopSectionClass(isSpatialOpen, isAnalysisOpen)}
+							className={getSectionClass("top", panels.spatial, panels.analysis)}
 						>
 							<SpatialCanvas
 								key={activeDomainId}
@@ -399,8 +393,8 @@ export default function App() {
 								sliceWindow={sliceWindow}
 								colormap={settings.colormap}
 								theme={settings.theme}
-								isOpen={isSpatialOpen}
-								onToggleOpen={() => setIsSpatialOpen((o) => !o)}
+								isOpen={panels.spatial}
+								onToggleOpen={() => togglePanel("spatial")}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleSpatialHover}
 								isLoading={isBusyLoading}
@@ -409,7 +403,7 @@ export default function App() {
 
 						<section
 							aria-labelledby="analysis-section-title"
-							className={getBottomSectionClass(isAnalysisOpen, isSpatialOpen)}
+							className={getSectionClass("bottom", panels.analysis, panels.spatial)}
 						>
 							<EngineersAnalysis
 								insights={insights}
@@ -418,20 +412,26 @@ export default function App() {
 								xUnit={activeCartridge.xUnit}
 								accentColor={displayAccentColor}
 								sliceWindow={sliceWindow}
-								isOpen={isAnalysisOpen}
+								isOpen={panels.analysis}
 								isLoading={isBusyLoading}
-								onToggleOpen={() => setIsAnalysisOpen((o) => !o)}
+								onToggleOpen={() => togglePanel("analysis")}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleSyncHover}
 							/>
 						</section>
 					</div>
 
-					{/* Right Column: Time Series View + SQL View */}
-					<div className={rightColClass}>
+					<div
+						className={getColumnWrapperClass(
+							hasRightOpen,
+							panels.traces && panels.sql,
+							isTwoCol,
+							panels.controls,
+						)}
+					>
 						<section
 							aria-labelledby="traces-section-title"
-							className={getTopSectionClass(isTracesOpen, isSqlOpen)}
+							className={getSectionClass("top", panels.traces, panels.sql)}
 						>
 							<StackedTraces
 								key={activeDomainId}
@@ -449,8 +449,8 @@ export default function App() {
 								sliceWindow={sliceWindow}
 								theme={settings.theme}
 								fontSize={settings.fontSize}
-								isOpen={isTracesOpen}
-								onToggleOpen={() => setIsTracesOpen((o) => !o)}
+								isOpen={panels.traces}
+								onToggleOpen={() => togglePanel("traces")}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleTraceHover}
 								isLoading={isBusyLoading}
@@ -459,7 +459,7 @@ export default function App() {
 
 						<section
 							aria-labelledby="sql-section-title"
-							className={getBottomSectionClass(isSqlOpen, isTracesOpen)}
+							className={getSectionClass("bottom", panels.sql, panels.traces)}
 						>
 							<GlassCockpit
 								key={activeDomainId}
@@ -473,9 +473,9 @@ export default function App() {
 								sqlRevision={sqlRevision}
 								queryError={queryError}
 								isQuerying={isQuerying}
-								isOpen={isSqlOpen}
-								onToggleOpen={() => setIsSqlOpen((o) => !o)}
-								onRunCustomSql={(sql) => setCustomSql(sql)}
+								isOpen={panels.sql}
+								onToggleOpen={() => togglePanel("sql")}
+								onRunCustomSql={handleRunCustomSql}
 								onResetCustomSql={() => {
 									setCustomSql(null);
 									setQueryError(null);

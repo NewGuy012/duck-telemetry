@@ -5,18 +5,16 @@ import {
 	useState,
 	type KeyboardEvent,
 } from "react";
-import {
-	Check,
-	ChevronDown,
-	Copy,
-	Pencil,
-	Play,
-	RotateCcw,
-	Terminal,
-} from "lucide-react";
+import { Check, Copy, Pencil, Play, RotateCcw, Terminal } from "lucide-react";
 import { getTokenClassName, tokenizeSql } from "../utils/sqlHighlight";
+import { CollapsiblePanel } from "./CollapsiblePanel";
 
 type CockpitTab = "sql" | "explain";
+
+const TABS: ReadonlyArray<{ id: CockpitTab; label: string }> = [
+	{ id: "sql", label: "Live SQL" },
+	{ id: "explain", label: "EXPLAIN Plan" },
+];
 
 interface GlassCockpitProps {
 	activeSql: string;
@@ -60,15 +58,24 @@ export function GlassCockpit({
 	const [draftSql, setDraftSql] = useState(activeSql);
 	const [copied, setCopied] = useState(false);
 	const timingBadgeRef = useRef<HTMLDivElement | null>(null);
+	const copiedTimerRef = useRef<number | null>(null);
 
 	const isEditing = editingRevision === sqlRevision;
 
-	const [explainPlan, setExplainPlan] = useState<string>("");
+	const [explainPlan, setExplainPlan] = useState("");
 	const [explainTimeMs, setExplainTimeMs] = useState<number | null>(null);
 	const [explainError, setExplainError] = useState<string | null>(null);
 	const [isExplaining, setIsExplaining] = useState(false);
 
-	// Trigger CSS flash directly on DOM element when execution timing updates
+	useEffect(() => {
+		return () => {
+			if (copiedTimerRef.current !== null) {
+				window.clearTimeout(copiedTimerRef.current);
+			}
+		};
+	}, []);
+
+	// Flash execution timing badge when query timing updates.
 	useEffect(() => {
 		const el = timingBadgeRef.current;
 		if (!el || executionTimeMs === null) return;
@@ -77,9 +84,11 @@ export function GlassCockpit({
 		el.classList.add("timing-flash");
 	}, [executionTimeMs, executedSql]);
 
-	// Automatically refresh EXPLAIN plan while EXPLAIN tab is open
+	// Refresh EXPLAIN once cartridge tables are initialized (executedSql present).
 	useEffect(() => {
-		if (!isOpen || activeTab !== "explain" || !activeSql.trim()) return;
+		if (!isOpen || activeTab !== "explain" || !executedSql || !activeSql.trim()) {
+			return;
+		}
 		let cancelled = false;
 
 		async function runExplain() {
@@ -96,9 +105,7 @@ export function GlassCockpit({
 					err instanceof Error ? err.message : "Failed to run EXPLAIN",
 				);
 			} finally {
-				if (!cancelled) {
-					setIsExplaining(false);
-				}
+				if (!cancelled) setIsExplaining(false);
 			}
 		}
 
@@ -106,7 +113,7 @@ export function GlassCockpit({
 		return () => {
 			cancelled = true;
 		};
-	}, [isOpen, activeTab, activeSql, onExplain]);
+	}, [isOpen, activeTab, activeSql, executedSql, onExplain]);
 
 	const displaySql = executedSql ?? activeSql;
 	const tokens = useMemo(() => tokenizeSql(displaySql), [displaySql]);
@@ -115,15 +122,20 @@ export function GlassCockpit({
 		try {
 			await navigator.clipboard.writeText(isEditing ? draftSql : displaySql);
 			setCopied(true);
-			window.setTimeout(() => setCopied(false), 1400);
+			if (copiedTimerRef.current !== null) {
+				window.clearTimeout(copiedTimerRef.current);
+			}
+			copiedTimerRef.current = window.setTimeout(() => {
+				setCopied(false);
+				copiedTimerRef.current = null;
+			}, 1400);
 		} catch {
-			// Clipboard API unavailable in restricted contexts
+			// Clipboard API unavailable in restricted contexts.
 		}
 	};
 
 	const handleRunDraft = () => {
-		if (!draftSql.trim()) return;
-		onRunCustomSql(draftSql);
+		if (draftSql.trim()) onRunCustomSql(draftSql);
 	};
 
 	const handleTextareaKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -134,38 +146,24 @@ export function GlassCockpit({
 	};
 
 	return (
-		<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden">
-			{/* Condensed Section Header */}
-			<div
-				className={`shrink-0 bg-slate-900/60 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none ${
-					isOpen ? "border-b border-slate-800/80" : ""
-				}`}
-			>
-				<div className="flex items-center gap-2 min-w-0 flex-1 basis-40 overflow-hidden">
-					<Terminal
-						className="h-3.5 w-3.5 shrink-0"
-						style={{ color: accentColor }}
-					/>
-					<span
-						className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-						style={{ color: accentColor }}
-					>
-						SQL View
+		<CollapsiblePanel
+			titleId="sql-section-title"
+			eyebrow="SQL View"
+			title="DuckDB SQL & EXPLAIN"
+			icon={Terminal}
+			accentColor={accentColor}
+			isOpen={isOpen}
+			onToggleOpen={onToggleOpen}
+			toggleLabel="SQL view"
+			headerExtra={
+				isCustomSql && (
+					<span className="shrink-0 inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.25 text-[9px] font-mono text-amber-700 dark:text-amber-300 leading-none">
+						Custom
 					</span>
-					<h2
-						id="sql-section-title"
-						className="text-xs font-semibold text-slate-100 truncate"
-					>
-						DuckDB SQL & EXPLAIN
-					</h2>
-					{isCustomSql && (
-						<span className="shrink-0 inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.25 text-[9px] font-mono text-amber-700 dark:text-amber-300 leading-none">
-							Custom
-						</span>
-					)}
-				</div>
-
-				<div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums shrink-0">
+				)
+			}
+			actions={
+				<div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
 					<span
 						className="hidden xl:inline-flex items-center rounded border px-1.5 py-0.5 truncate"
 						style={{
@@ -195,176 +193,134 @@ export function GlassCockpit({
 							{rowCount !== null ? rowCount.toLocaleString() : "—"}
 						</span>
 					</div>
-
-					<button
-						type="button"
-						onClick={onToggleOpen}
-						aria-expanded={isOpen}
-						aria-label={isOpen ? "Collapse SQL view" : "Expand SQL view"}
-						className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
-					>
-						<span>{isOpen ? "Hide" : "Show"}</span>
-						<ChevronDown
-							className={`h-3 w-3 transition-transform duration-150 ${
-								isOpen ? "rotate-180" : ""
-							}`}
-						/>
-					</button>
 				</div>
-			</div>
-
-			{/* Collapsible Body */}
-			{isOpen && (
-				<div className="flex-1 min-h-0 flex flex-col bg-slate-950/40">
-					{/* Tab & Action Bar */}
-					<div className="h-8.5 shrink-0 border-b border-slate-800/80 px-3.5 flex flex-wrap items-center justify-between gap-2">
-						<div className="flex items-center gap-1" role="tablist">
+			}
+		>
+			<div className="flex-1 min-h-0 flex flex-col bg-slate-950/40">
+				<div className="h-8.5 shrink-0 border-b border-slate-800/80 px-3.5 flex flex-wrap items-center justify-between gap-2">
+					<div className="flex items-center gap-1" role="tablist">
+						{TABS.map((tab) => (
 							<button
+								key={tab.id}
 								type="button"
 								role="tab"
-								aria-selected={activeTab === "sql"}
-								onClick={() => setActiveTab("sql")}
+								aria-selected={activeTab === tab.id}
+								onClick={() => setActiveTab(tab.id)}
 								className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-									activeTab === "sql"
+									activeTab === tab.id
 										? "bg-slate-800 text-slate-100 ring-1 ring-slate-700/80"
 										: "text-slate-400 hover:text-slate-200"
 								}`}
 							>
-								Live SQL
+								{tab.label}
 							</button>
-							<button
-								type="button"
-								role="tab"
-								aria-selected={activeTab === "explain"}
-								onClick={() => setActiveTab("explain")}
-								className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-									activeTab === "explain"
-										? "bg-slate-800 text-slate-100 ring-1 ring-slate-700/80"
-										: "text-slate-400 hover:text-slate-200"
-								}`}
-							>
-								EXPLAIN Plan
-							</button>
-						</div>
+						))}
+					</div>
 
-						{activeTab === "sql" ? (
-							<div className="flex items-center gap-2">
-								{isEditing ? (
-									<>
-										<span className="hidden xl:inline text-[10px] font-mono text-slate-500">
-											Cmd/Ctrl+Enter to run
-										</span>
-										<button
-											type="button"
-											onClick={handleRunDraft}
-											className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-700 dark:text-cyan-200 hover:bg-cyan-500/25 transition-colors cursor-pointer"
-										>
-											<Play className="h-3 w-3" />
-											Run Query
-										</button>
-										<button
-											type="button"
-											onClick={() => {
-												setEditingRevision(null);
-												if (isCustomSql) onResetCustomSql();
-											}}
-											className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 transition-colors cursor-pointer"
-										>
-											<RotateCcw className="h-3 w-3" />
-											Reset
-										</button>
-									</>
-								) : (
-									<>
-										{isCustomSql && (
-											<button
-												type="button"
-												onClick={onResetCustomSql}
-												className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 transition-colors cursor-pointer"
-											>
-												<RotateCcw className="h-3 w-3" />
-												Reset
-											</button>
-										)}
-										<button
-											type="button"
-											onClick={() => {
-												setDraftSql(displaySql);
-												setEditingRevision(sqlRevision);
-											}}
-											className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:border-slate-700 hover:bg-slate-800 transition-colors cursor-pointer"
-										>
-											<Pencil className="h-3 w-3" />
-											Edit SQL
-										</button>
-									</>
-								)}
-
+					{activeTab === "sql" ? (
+						<div className="flex items-center gap-2">
+							{isEditing ? (
+								<>
+									<span className="hidden xl:inline text-[10px] font-mono text-slate-500">
+										Cmd/Ctrl+Enter to run
+									</span>
+									<button
+										type="button"
+										onClick={handleRunDraft}
+										className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-700 dark:text-cyan-200 hover:bg-cyan-500/25 transition-colors cursor-pointer"
+									>
+										<Play className="h-3 w-3" />
+										Run Query
+									</button>
+								</>
+							) : (
 								<button
 									type="button"
-									onClick={handleCopy}
-									className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 transition-colors cursor-pointer"
-									title="Copy SQL"
+									onClick={() => {
+										setDraftSql(displaySql);
+										setEditingRevision(sqlRevision);
+									}}
+									className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:border-slate-700 hover:bg-slate-800 transition-colors cursor-pointer"
 								>
-									{copied ? (
-										<Check className="h-3 w-3 text-emerald-400" />
-									) : (
-										<Copy className="h-3 w-3" />
-									)}
-									<span>{copied ? "Copied" : "Copy"}</span>
+									<Pencil className="h-3 w-3" />
+									Edit SQL
 								</button>
-							</div>
-						) : (
-							<div className="text-[11px] font-mono tabular-nums text-slate-400">
-								{isExplaining
-									? "Inspecting plan..."
-									: explainTimeMs !== null
-										? `Plan generated in ${explainTimeMs.toFixed(1)} ms`
-										: ""}
-							</div>
-						)}
-					</div>
+							)}
 
-					{/* Inline Error Banner */}
-					{(queryError || (activeTab === "explain" && explainError)) && (
-						<div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-1.5 text-[11px] font-mono text-rose-700 dark:text-rose-200 truncate">
-							{activeTab === "explain" && explainError
-								? explainError
-								: queryError}
+							{(isEditing || isCustomSql) && (
+								<button
+									type="button"
+									onClick={() => {
+										setEditingRevision(null);
+										if (isCustomSql) onResetCustomSql();
+									}}
+									className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 transition-colors cursor-pointer"
+								>
+									<RotateCcw className="h-3 w-3" />
+									Reset
+								</button>
+							)}
+
+							<button
+								type="button"
+								onClick={handleCopy}
+								title="Copy SQL"
+								className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 transition-colors cursor-pointer"
+							>
+								{copied ? (
+									<Check className="h-3 w-3 text-emerald-400" />
+								) : (
+									<Copy className="h-3 w-3" />
+								)}
+								<span>{copied ? "Copied" : "Copy"}</span>
+							</button>
+						</div>
+					) : (
+						<div className="text-[11px] font-mono tabular-nums text-slate-400">
+							{isExplaining
+								? "Inspecting plan..."
+								: explainTimeMs !== null
+									? `Plan generated in ${explainTimeMs.toFixed(1)} ms`
+									: ""}
 						</div>
 					)}
-
-					{/* Tab Content */}
-					<div className="flex-1 min-h-0 overflow-auto p-2.5">
-						{activeTab === "sql" ? (
-							isEditing ? (
-								<textarea
-									value={draftSql}
-									onChange={(e) => setDraftSql(e.target.value)}
-									onKeyDown={handleTextareaKeyDown}
-									spellCheck={false}
-									aria-label="Custom DuckDB SQL editor"
-									className="h-full min-h-[100px] w-full resize-none rounded-lg border border-slate-800 bg-slate-950/90 p-2.5 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500/60 focus:outline-none"
-								/>
-							) : (
-								<pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-									{tokens.map((tok, idx) => (
-										<span key={idx} className={getTokenClassName(tok.type)}>
-											{tok.text}
-										</span>
-									))}
-								</pre>
-							)
-						) : (
-							<pre className="font-mono text-[11px] leading-relaxed text-slate-300 whitespace-pre">
-								{isExplaining && !explainPlan
-									? "Running EXPLAIN..."
-									: explainPlan || "No plan available."}
-							</pre>
-						)}
-					</div>
 				</div>
-			)}
-		</div>
+
+				{(queryError || (activeTab === "explain" && explainError)) && (
+					<div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-1.5 text-[11px] font-mono text-rose-700 dark:text-rose-200 truncate">
+						{activeTab === "explain" && explainError ? explainError : queryError}
+					</div>
+				)}
+
+				<div className="flex-1 min-h-0 overflow-auto p-2.5">
+					{activeTab === "sql" ? (
+						isEditing ? (
+							<textarea
+								value={draftSql}
+								onChange={(e) => setDraftSql(e.target.value)}
+								onKeyDown={handleTextareaKeyDown}
+								spellCheck={false}
+								aria-label="Custom DuckDB SQL editor"
+								className="h-full min-h-[100px] w-full resize-none rounded-lg border border-slate-800 bg-slate-950/90 p-2.5 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500/60 focus:outline-none"
+							/>
+						) : (
+							<pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+								{tokens.map((tok, idx) => (
+									<span key={idx} className={getTokenClassName(tok.type)}>
+										{tok.text}
+									</span>
+								))}
+							</pre>
+						)
+					) : (
+						<pre className="font-mono text-[11px] leading-relaxed text-slate-300 whitespace-pre">
+							{isExplaining && !explainPlan
+								? "Running EXPLAIN..."
+								: explainPlan || "No plan available."}
+						</pre>
+					)}
+				</div>
+			</div>
+		</CollapsiblePanel>
 	);
 }

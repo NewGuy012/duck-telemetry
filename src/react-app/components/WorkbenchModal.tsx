@@ -16,6 +16,7 @@ import type { EngineStatus } from "../db/useDuckDB";
 import {
 	DEFAULT_WORKBENCH_SETTINGS,
 	type FontSizePreset,
+	type ThemeMode,
 	type WorkbenchSettings,
 } from "../types/telemetry";
 import {
@@ -43,7 +44,17 @@ interface WorkbenchModalProps {
 	accentColor: string;
 }
 
-const FONT_SIZE_OPTIONS: Array<{
+const MODAL_TABS: ReadonlyArray<{ id: ModalTab; label: string; Icon: typeof Info }> = [
+	{ id: "info", label: "About DuckDB", Icon: Info },
+	{ id: "settings", label: "Settings", Icon: Settings },
+];
+
+const THEME_OPTIONS: ReadonlyArray<{ id: ThemeMode; label: string; Icon: typeof Moon }> = [
+	{ id: "dark", label: "Dark", Icon: Moon },
+	{ id: "light", label: "Light", Icon: Sun },
+];
+
+const FONT_SIZE_OPTIONS: ReadonlyArray<{
 	id: FontSizePreset;
 	label: string;
 	detail: string;
@@ -52,6 +63,12 @@ const FONT_SIZE_OPTIONS: Array<{
 	{ id: "md", label: "Default", detail: "16px" },
 	{ id: "lg", label: "Large", detail: "18px" },
 ];
+
+const STATUS_META: Record<EngineStatus, { label: string; className: string }> = {
+	ready: { label: "Ready (Web Worker)", className: "text-emerald-600 dark:text-emerald-400" },
+	loading: { label: "Booting Wasm...", className: "text-amber-600 dark:text-amber-400" },
+	error: { label: "Error", className: "text-rose-600 dark:text-rose-400" },
+};
 
 export function WorkbenchModal({
 	isOpen,
@@ -72,9 +89,7 @@ export function WorkbenchModal({
 	useEffect(() => {
 		if (!isOpen) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				onClose();
-			}
+			if (e.key === "Escape") onClose();
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -83,13 +98,12 @@ export function WorkbenchModal({
 	if (!isOpen) return null;
 
 	const selectedColormapMeta =
-		COLORMAP_OPTIONS.find((c) => c.id === settings.colormap) ??
-		COLORMAP_OPTIONS[0];
-
+		COLORMAP_OPTIONS.find((c) => c.id === settings.colormap) ?? COLORMAP_OPTIONS[0];
 	const isDefaultSettings =
 		settings.theme === DEFAULT_WORKBENCH_SETTINGS.theme &&
 		settings.fontSize === DEFAULT_WORKBENCH_SETTINGS.fontSize &&
 		settings.colormap === DEFAULT_WORKBENCH_SETTINGS.colormap;
+	const statusInfo = STATUS_META[engineStatus];
 
 	return (
 		<div
@@ -103,38 +117,25 @@ export function WorkbenchModal({
 				onClick={(e) => e.stopPropagation()}
 				className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden text-slate-100"
 			>
-				{/* Modal Top Tab Header */}
 				<div className="border-b border-slate-800 bg-slate-950/60 px-4 py-2.5 flex items-center justify-between gap-3">
 					<div className="flex items-center gap-1.5" role="tablist">
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeTab === "info"}
-							onClick={() => onChangeTab("info")}
-							className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-								activeTab === "info"
-									? "bg-slate-800 text-slate-50 ring-1 ring-slate-700"
-									: "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-							}`}
-						>
-							<Info className="h-3.5 w-3.5" />
-							<span>About DuckDB</span>
-						</button>
-
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeTab === "settings"}
-							onClick={() => onChangeTab("settings")}
-							className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-								activeTab === "settings"
-									? "bg-slate-800 text-slate-50 ring-1 ring-slate-700"
-									: "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-							}`}
-						>
-							<Settings className="h-3.5 w-3.5" />
-							<span>Settings</span>
-						</button>
+						{MODAL_TABS.map(({ id, label, Icon }) => (
+							<button
+								key={id}
+								type="button"
+								role="tab"
+								aria-selected={activeTab === id}
+								onClick={() => onChangeTab(id)}
+								className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+									activeTab === id
+										? "bg-slate-800 text-slate-50 ring-1 ring-slate-700"
+										: "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
+								}`}
+							>
+								<Icon className="h-3.5 w-3.5" />
+								<span>{label}</span>
+							</button>
+						))}
 					</div>
 
 					<button
@@ -147,7 +148,6 @@ export function WorkbenchModal({
 					</button>
 				</div>
 
-				{/* Tab Content */}
 				{activeTab === "info" ? (
 					<div className="p-5 flex flex-col gap-4 max-h-[80vh] overflow-y-auto">
 						<div className="flex items-start gap-3">
@@ -176,7 +176,6 @@ export function WorkbenchModal({
 							</div>
 						</div>
 
-						{/* Live Engine Details */}
 						<div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
 							<div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
 								<div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -188,12 +187,8 @@ export function WorkbenchModal({
 								</div>
 								<div className="mt-0.5 text-[11px] text-slate-400">
 									Status:{" "}
-									<span className="font-medium text-emerald-600 dark:text-emerald-400">
-										{engineStatus === "ready"
-											? "Ready (Web Worker)"
-											: engineStatus === "loading"
-												? "Booting Wasm..."
-												: "Error"}
+									<span className={`font-medium ${statusInfo.className}`}>
+										{statusInfo.label}
 									</span>
 								</div>
 							</div>
@@ -208,14 +203,11 @@ export function WorkbenchModal({
 								</div>
 								<div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400">
 									{rowCount !== null ? `${rowCount.toLocaleString()} rows` : "—"} ·{" "}
-									{latestTimingMs !== null
-										? `${latestTimingMs.toFixed(1)} ms`
-										: "—"}
+									{latestTimingMs !== null ? `${latestTimingMs.toFixed(1)} ms` : "—"}
 								</div>
 							</div>
 						</div>
 
-						{/* Architecture & Capabilities */}
 						<div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3.5 flex flex-col gap-2 text-xs text-slate-300">
 							<div className="font-semibold text-slate-100">
 								How DuckDB Powers This Workbench
@@ -223,28 +215,25 @@ export function WorkbenchModal({
 							<ul className="list-disc pl-4 space-y-1.5 text-[11px] text-slate-400 leading-relaxed">
 								<li>
 									<strong className="text-slate-200">In-Memory SQL Tables:</strong>{" "}
-									Synthesizes 10,000–50,000 high-frequency samples locally in
-									DuckDB using <code className="font-mono">generate_series()</code>{" "}
-									and window functions.
+									Synthesizes 10,000–50,000 high-frequency samples locally using{" "}
+									<code className="font-mono">generate_series()</code> and window
+									functions.
 								</li>
 								<li>
 									<strong className="text-slate-200">Live Analytical Queries:</strong>{" "}
 									Current dataset showcases{" "}
 									<span className="font-mono text-slate-200">{featureBadge}</span>
-									. Moving any parameter slider rewrites and re-runs the SQL
-									query in milliseconds.
+									. Moving any slider rewrites and re-runs SQL in milliseconds.
 								</li>
 								<li>
 									<strong className="text-slate-200">Interactive SQL & EXPLAIN:</strong>{" "}
-									Open the SQL View to inspect live syntax-highlighted SQL, edit
-									custom queries (<code className="font-mono">Cmd/Ctrl+Enter</code>
-									), or view DuckDB&apos;s physical <code className="font-mono">EXPLAIN</code>{" "}
-									plan.
+									Inspect highlighted SQL, run read-only custom queries (
+									<code className="font-mono">Cmd/Ctrl+Enter</code>), or inspect
+									physical <code className="font-mono">EXPLAIN</code> plans.
 								</li>
 							</ul>
 						</div>
 
-						{/* Quick Tips */}
 						<div className="rounded-xl border border-slate-800 bg-slate-950/40 px-3.5 py-2.5 text-[11px] text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
 							<span>
 								<strong className="text-slate-200">Map Slice:</strong> Click
@@ -289,7 +278,6 @@ export function WorkbenchModal({
 							</button>
 						</div>
 
-						{/* Theme Setting */}
 						<div className="flex flex-col gap-2">
 							<span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
 								{settings.theme === "dark" ? (
@@ -304,38 +292,28 @@ export function WorkbenchModal({
 								aria-label="Theme selection"
 								className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-1"
 							>
-								<button
-									type="button"
-									onClick={() =>
-										onChangeSettings({ ...settings, theme: "dark" })
-									}
-									className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
-										settings.theme === "dark"
-											? "bg-slate-800 text-slate-50 shadow-xs ring-1 ring-slate-700"
-											: "text-slate-400 hover:text-slate-200"
-									}`}
-								>
-									<Moon className="h-3.5 w-3.5" />
-									<span>Dark</span>
-								</button>
-								<button
-									type="button"
-									onClick={() =>
-										onChangeSettings({ ...settings, theme: "light" })
-									}
-									className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
-										settings.theme === "light"
-											? "bg-slate-800 text-slate-50 shadow-xs ring-1 ring-slate-700"
-											: "text-slate-400 hover:text-slate-200"
-									}`}
-								>
-									<Sun className="h-3.5 w-3.5" />
-									<span>Light</span>
-								</button>
+								{THEME_OPTIONS.map(({ id, label, Icon }) => {
+									const active = settings.theme === id;
+									return (
+										<button
+											key={id}
+											type="button"
+											aria-pressed={active}
+											onClick={() => onChangeSettings({ ...settings, theme: id })}
+											className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
+												active
+													? "bg-slate-800 text-slate-50 shadow-xs ring-1 ring-slate-700"
+													: "text-slate-400 hover:text-slate-200"
+											}`}
+										>
+											<Icon className="h-3.5 w-3.5" />
+											<span>{label}</span>
+										</button>
+									);
+								})}
 							</div>
 						</div>
 
-						{/* Font Size Setting */}
 						<div className="flex flex-col gap-2">
 							<span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
 								<Type className="h-3.5 w-3.5 text-slate-400" />
@@ -352,6 +330,7 @@ export function WorkbenchModal({
 										<button
 											key={opt.id}
 											type="button"
+											aria-pressed={active}
 											onClick={() =>
 												onChangeSettings({ ...settings, fontSize: opt.id })
 											}
@@ -371,7 +350,6 @@ export function WorkbenchModal({
 							</div>
 						</div>
 
-						{/* Colormap Dropdown Setting */}
 						<div className="flex flex-col gap-2">
 							<label
 								htmlFor="settings-colormap-select"
@@ -401,36 +379,20 @@ export function WorkbenchModal({
 								{selectedColormapMeta.description}
 							</p>
 
-							{/* Live Gradient Preview */}
 							<div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-								<div className="flex flex-col gap-1">
-									<span className="text-[10px] font-mono text-slate-400">
-										Sequential
-									</span>
-									<div
-										className="h-2.5 w-full rounded-full"
-										style={{
-											background: buildLegendGradient(
-												"sequential",
-												settings.colormap,
-											),
-										}}
-									/>
-								</div>
-								<div className="flex flex-col gap-1">
-									<span className="text-[10px] font-mono text-slate-400">
-										Diverging
-									</span>
-									<div
-										className="h-2.5 w-full rounded-full"
-										style={{
-											background: buildLegendGradient(
-												"diverging",
-												settings.colormap,
-											),
-										}}
-									/>
-								</div>
+								{(["sequential", "diverging"] as const).map((kind) => (
+									<div key={kind} className="flex flex-col gap-1">
+										<span className="text-[10px] font-mono capitalize text-slate-400">
+											{kind}
+										</span>
+										<div
+											className="h-2.5 w-full rounded-full"
+											style={{
+												background: buildLegendGradient(kind, settings.colormap),
+											}}
+										/>
+									</div>
+								))}
 							</div>
 						</div>
 					</div>
