@@ -23,7 +23,7 @@
 **Duck Telemetry** turns your browser into a local analytical engine. Using **DuckDB-Wasm** (`v2.0.1` engine) inside a sandboxed Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, real-time playback, slice-aware KPIs, categorized alerts, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database and only 3 exact-pinned runtime dependencies (`react`, `react-dom`, `@duckdb/duckdb-wasm`).
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Duck Telemetry Workbench showing PitWall SQL on DuckDB v2.0.1 with real-time playback, synchronized spatial circuit projection, stacked time-series traces, Engineer's Analysis KPI strip and points of interest, and live DuckDB-Wasm SQL" width="100%" />
+  <img src="docs/screenshot.png" alt="Duck Telemetry Workbench showing LaunchControl Orbital Launch on DuckDB v2.0.1 with real-time playback HUD, synchronized spatial booster trajectory, stacked time-series traces, Engineer's Analysis KPI strip and points of interest, and live DuckDB-Wasm SQL" width="100%" />
 </p>
 
 ## Domains (Swappable Cartridges)

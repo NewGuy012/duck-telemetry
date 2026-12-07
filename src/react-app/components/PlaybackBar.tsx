@@ -264,7 +264,7 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 							onKeyDown={handleSliderKeyDown}
 							className={`relative flex-1 min-w-[80px] h-5 flex items-center touch-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${isUnavailable ? "opacity-45 cursor-not-allowed" : "cursor-pointer"}`}
 						>
-							<div className="relative w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+							<div className="relative w-full h-1.5 rounded-full bg-slate-700 overflow-hidden">
 								<div ref={fillRef} style={{ backgroundColor: accentColor }} className="absolute inset-y-0 left-0 w-0" />
 							</div>
 							<div ref={thumbRef} style={{ backgroundColor: accentColor }} className="absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-full ring-2 ring-slate-950 pointer-events-none" />
