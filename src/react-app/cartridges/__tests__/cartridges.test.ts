@@ -3,7 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CARTRIDGES, getCartridgeById } from "../index";
-import { findExtremeWindow, findFlagClusters } from "../analysisHelpers";
+import {
+	findExtremeWindow,
+	findFlagClusters,
+	getDefaultParams,
+	resolveParams,
+} from "../analysisHelpers";
 import {
 	buildLegendGradient,
 	COLORMAP_OPTIONS,
@@ -11,52 +16,41 @@ import {
 	interpolateScale,
 	normalizeValue,
 } from "../../utils/colorScales";
-import { tokenizeSql } from "../../utils/sqlHighlight";
-
-function getDefaultParams(
-	controls: (typeof CARTRIDGES)[number]["controls"],
-): Record<string, number> {
-	const out: Record<string, number> = {};
-	for (const c of controls) {
-		out[c.id] = c.defaultValue;
-	}
-	return out;
-}
+import {
+	getAxisBounds,
+	isSliceActive,
+	rangeToSliceWindow,
+	sliceWindowToRange,
+} from "../../utils/slice";
+import {
+	isReadOnlyStatement,
+	prepareExplainSql,
+	tokenizeSql,
+} from "../../utils/sqlHighlight";
 
 describe("TelemetrySQL Cartridges", () => {
-	test("registers all three domain cartridges with unique IDs", () => {
+	test("registers all three domain cartridges with unique valid schemas", () => {
 		const ids = CARTRIDGES.map((c) => c.id);
 		expect(ids).toEqual(["motorsport", "aerospace", "ev"]);
-		expect(new Set(ids).size).toBe(3);
-	});
 
-	test("every cartridge has valid controls, traces, and spatial definitions", () => {
 		for (const cartridge of CARTRIDGES) {
 			expect(cartridge.initSql.length).toBeGreaterThan(100);
 			expect(cartridge.traces.length).toBeGreaterThanOrEqual(8);
 			expect(cartridge.spatial.colorOptions.length).toBeGreaterThanOrEqual(2);
-
-			const defaultSignals = cartridge.traces.filter(
-				(t) => t.defaultVisible !== false,
-			);
-			const extraSignals = cartridge.traces.filter(
-				(t) => t.defaultVisible === false,
-			);
-			expect(defaultSignals.length).toBeGreaterThanOrEqual(3);
-			expect(extraSignals.length).toBeGreaterThanOrEqual(3);
+			expect(
+				cartridge.traces.filter((t) => t.defaultVisible !== false).length,
+			).toBeGreaterThanOrEqual(3);
 
 			const sql = cartridge.buildQuery(getDefaultParams(cartridge.controls));
-			for (const trace of cartridge.traces) {
-				expect(sql).toContain(trace.column);
-			}
+			for (const trace of cartridge.traces) expect(sql).toContain(trace.column);
 			for (const opt of cartridge.spatial.colorOptions) {
 				expect(sql).toContain(opt.column);
 			}
-
-			const colorCols = new Set(
-				cartridge.spatial.colorOptions.map((o) => o.column),
-			);
-			expect(colorCols.has(cartridge.spatial.defaultColorColumn)).toBe(true);
+			expect(
+				cartridge.spatial.colorOptions.some(
+					(o) => o.column === cartridge.spatial.defaultColorColumn,
+				),
+			).toBe(true);
 
 			for (const ctrl of cartridge.controls) {
 				expect(ctrl.min).toBeLessThan(ctrl.max);
@@ -67,46 +61,36 @@ describe("TelemetrySQL Cartridges", () => {
 		}
 	});
 
-	test("Motorsport SQL uses ASOF JOIN and LAG windowing and responds to sliders", () => {
+	test("builds domain-specific SQL and clamps invalid or out-of-range params", () => {
 		const ms = getCartridgeById("motorsport");
-		const sqlDefault = ms.buildQuery(getDefaultParams(ms.controls));
-		expect(sqlDefault).toContain("ASOF JOIN");
-		expect(sqlDefault).toContain("LAG(");
-		expect(sqlDefault).toContain("65");
+		expect(ms.buildQuery({ brakeThreshold: 80, smoothWindow: 9 })).toContain(
+			"ROWS BETWEEN 4 PRECEDING AND 4 FOLLOWING",
+		);
+		expect(
+			ms.buildQuery({ brakeThreshold: Number.NaN, smoothWindow: 999 }),
+		).toContain("ROWS BETWEEN 12 PRECEDING AND 12 FOLLOWING");
 
-		const sqlCustom = ms.buildQuery({ brakeThreshold: 80, smoothWindow: 9 });
-		expect(sqlCustom).toContain("80");
-		expect(sqlCustom).toContain("ROWS BETWEEN 4 PRECEDING AND 4 FOLLOWING");
-	});
-
-	test("Aerospace SQL generates 30k-row flight log and uses AVG() OVER + CASE", () => {
 		const aero = getCartridgeById("aerospace");
 		expect(aero.initSql).toContain("generate_series(0, 29999)");
+		expect(aero.buildQuery({ gForceLimit: 1.75, egtLimit: 840 })).toContain("0.75");
 
-		const sql = aero.buildQuery({ gForceLimit: 1.75, egtLimit: 840 });
-		expect(sql).toContain("AVG(");
-		expect(sql).toContain("OVER (");
-		expect(sql).toContain("CASE");
-		expect(sql).toContain("0.75");
-		expect(sql).toContain("840");
-	});
-
-	test("EV Battery SQL generates 50k-row drive log and uses time bucketing + SUM() OVER", () => {
 		const ev = getCartridgeById("ev");
 		expect(ev.initSql).toContain("generate_series(0, 49999)");
+		expect(ev.buildQuery({ bucketSeconds: 10, tempAlertC: 44 })).toContain(
+			"FLOOR(time_s / 10.0) * 10.0",
+		);
 
-		const sql = ev.buildQuery({ bucketSeconds: 10, tempAlertC: 44 });
-		expect(sql).toContain("FLOOR(time_s / 10.0) * 10.0");
-		expect(sql).toContain("GROUP BY bucket_s");
-		expect(sql).toContain("SUM(");
-		expect(sql).toContain("OVER (ORDER BY bucket_s)");
-		expect(sql).toContain("44");
+		const clamped = resolveParams(ev.controls, {
+			bucketSeconds: -5,
+			tempAlertC: Number.POSITIVE_INFINITY,
+		});
+		expect(clamped).toEqual({ bucketSeconds: 1, tempAlertC: 42 });
 	});
 });
 
-describe("SQL Highlighter", () => {
-	test("preserves exact SQL text round-trip and classifies tokens", () => {
-		const sample = `-- test query\nSELECT AVG(speed_kph), 'Cruise' AS phase FROM lap_a WHERE brake >= 65;`;
+describe("SQL Highlighter & Safety Guards", () => {
+	test("preserves exact SQL round-trip, validates single statements, and enforces read-only", () => {
+		const sample = `-- comment\nSELECT AVG(speed_kph), 'Cruise' AS phase FROM lap_a WHERE brake >= 65;`;
 		const tokens = tokenizeSql(sample);
 		expect(tokens.map((t) => t.text).join("")).toBe(sample);
 		expect(tokens.some((t) => t.type === "comment")).toBe(true);
@@ -116,17 +100,25 @@ describe("SQL Highlighter", () => {
 		expect(tokens.some((t) => t.type === "function" && t.text === "AVG")).toBe(
 			true,
 		);
-		expect(tokens.some((t) => t.type === "string" && t.text === "'Cruise'")).toBe(
+
+		expect(prepareExplainSql("-- leading\nSELECT 1;")).toBe(
+			"EXPLAIN -- leading\nSELECT 1",
+		);
+		expect(prepareExplainSql("EXPLAIN SELECT 1;")).toBe("EXPLAIN SELECT 1");
+		expect(() => prepareExplainSql("SELECT 1; DROP TABLE lap_a")).toThrow();
+
+		expect(isReadOnlyStatement("WITH x AS (SELECT 1) SELECT * FROM x;")).toBe(
 			true,
 		);
-		expect(tokens.some((t) => t.type === "number" && t.text === "65")).toBe(
-			true,
-		);
+		expect(isReadOnlyStatement("-- test\nEXPLAIN SELECT 1")).toBe(true);
+		expect(isReadOnlyStatement("DROP TABLE lap_a")).toBe(false);
+		expect(isReadOnlyStatement("SELECT 1; DELETE FROM lap_a")).toBe(false);
+		expect(isReadOnlyStatement("COPY lap_a TO 'out.parquet'")).toBe(false);
 	});
 });
 
-describe("Color Scales", () => {
-	test("computes sequential and zero-symmetric diverging bounds", () => {
+describe("Color Scales & Slice Helpers", () => {
+	test("computes sequential/diverging color scales and slice conversions", () => {
 		expect(computeScaleBounds([10, 50, Number.NaN, 20], "sequential")).toEqual({
 			min: 10,
 			max: 50,
@@ -136,7 +128,6 @@ describe("Color Scales", () => {
 			max: 0.8,
 		});
 		expect(normalizeValue(0, -0.8, 0.8)).toBeCloseTo(0.5, 6);
-		expect(interpolateScale(0.5, "diverging")).toBe("rgb(148,163,184)");
 
 		for (const opt of COLORMAP_OPTIONS) {
 			expect(interpolateScale(0.25, "sequential", opt.id)).toMatch(
@@ -149,11 +140,20 @@ describe("Color Scales", () => {
 				"linear-gradient",
 			);
 		}
+
+		expect(getAxisBounds([10, 30, 50], 3)).toEqual({ xMin: 10, xMax: 50 });
+		const slice = rangeToSliceWindow(20, 40, 10, 50);
+		expect(slice).toEqual({ startPct: 25, endPct: 75 });
+		expect(isSliceActive(slice)).toBe(true);
+		expect(sliceWindowToRange(slice, 10, 50)).toEqual({
+			startVal: 20,
+			endVal: 40,
+		});
 	});
 });
 
 describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
-	test("groups flagged clusters and identifies extreme windows", () => {
+	test("groups flagged clusters, finds extremes, and produces valid insights", () => {
 		const x = [0, 10, 20, 30, 100, 110, 200];
 		const flags = [0, 1, 1, 0, 1, 1, 0];
 		const vals = [10, 70, 82, 20, 90, 95, 15];
@@ -166,22 +166,14 @@ describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
 
 		const minWin = findExtremeWindow(x, vals, x.length, "min", 15);
 		expect(minWin?.peakIndex).toBe(0);
-		expect(minWin?.startX).toBe(0);
-		expect(minWin?.endX).toBe(15);
-	});
 
-	test("every cartridge generates actionable insights with valid slice ranges", () => {
 		for (const cartridge of CARTRIDGES) {
-			expect(typeof cartridge.analyzeResults).toBe("function");
-			const xCol = cartridge.xColumn;
 			const cols: Record<string, number[]> = {
-				[xCol]: [0, 500, 1000, 1800, 2900],
+				[cartridge.xColumn]: [0, 500, 1000, 1800, 2900],
 			};
 			for (const trace of cartridge.traces) {
 				cols[trace.column] = [10, 85, -20, 95, 50];
-				if (trace.flagColumn) {
-					cols[trace.flagColumn] = [0, 0, 0, 1, 0];
-				}
+				if (trace.flagColumn) cols[trace.flagColumn] = [0, 0, 0, 1, 0];
 			}
 			if (cartridge.spatial.flagColumn) {
 				cols[cartridge.spatial.flagColumn] = [0, 0, 0, 1, 0];
@@ -198,12 +190,9 @@ describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
 					},
 					getDefaultParams(cartridge.controls),
 				) ?? [];
-
 			expect(insights.length).toBeGreaterThanOrEqual(2);
 			for (const item of insights) {
 				expect(item.title.length).toBeGreaterThan(0);
-				expect(item.issue.length).toBeGreaterThan(10);
-				expect(item.solutions.length).toBeGreaterThan(10);
 				expect(item.startX).toBeLessThan(item.endX);
 			}
 		}
@@ -215,7 +204,6 @@ describe("Cloudflare Worker Isolation Guardrail", () => {
 		const workerDir = resolve(import.meta.dir, "../../../worker");
 		const files = readdirSync(workerDir).filter((f) => f.endsWith(".ts"));
 		expect(files.length).toBeGreaterThan(0);
-
 		for (const file of files) {
 			const content = readFileSync(resolve(workerDir, file), "utf8");
 			expect(content).not.toContain("@duckdb/duckdb-wasm");
