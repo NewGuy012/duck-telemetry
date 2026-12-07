@@ -92,21 +92,27 @@ function createInitialSignalSelection(): Record<DomainId, string[]> {
 	return out;
 }
 
+// Keep full Tailwind utility strings intact so static scanning emits each breakpoint height rule.
+const COLUMN_HEIGHT_CLASSES = {
+	twoCol: {
+		controlsOpen: "md:h-[max(560px,calc(100vh-10.5rem))]",
+		controlsClosed: "md:h-[max(560px,calc(100vh-7.75rem))]",
+	},
+	singleCol: {
+		controlsOpen: "flex-1 md:flex-none md:h-[max(560px,calc(100vh-16.75rem))]",
+		controlsClosed: "flex-1 md:flex-none md:h-[max(560px,calc(100vh-14rem))]",
+	},
+} as const;
+
 function getColumnWrapperClass(
 	hasOpenPanel: boolean,
 	isTwoCol: boolean,
 	isControlsOpen: boolean,
 ): string {
 	if (!hasOpenPanel) return "shrink-0 flex flex-col gap-3 min-w-0";
-	const offset = isTwoCol
-		? isControlsOpen
-			? "10.5rem"
-			: "7.75rem"
-		: isControlsOpen
-			? "16.75rem"
-			: "14rem";
-	const prefix = isTwoCol ? "" : "flex-1 md:flex-none ";
-	return `${prefix}flex flex-col gap-3 min-w-0 md:h-[max(560px,calc(100vh-${offset}))]`;
+	const colMode = isTwoCol ? "twoCol" : "singleCol";
+	const ctrlMode = isControlsOpen ? "controlsOpen" : "controlsClosed";
+	return `flex flex-col gap-3 min-w-0 ${COLUMN_HEIGHT_CLASSES[colMode][ctrlMode]}`;
 }
 
 function getSectionClass(
