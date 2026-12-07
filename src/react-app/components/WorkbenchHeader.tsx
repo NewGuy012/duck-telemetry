@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { Check, ChevronDown, Database, Info, Settings } from "./icons";
-import type { DomainId, EngineStatus } from "../types/telemetry";
+import { Check, ChevronDown, Info } from "./icons";
+import type { DomainId, WorkbenchSettings } from "../types/telemetry";
+import { SettingsDropdown } from "./SettingsDropdown";
 import { useDismissible } from "./uiHelpers";
 
 export interface DomainTabItem {
@@ -14,24 +15,18 @@ interface WorkbenchHeaderProps {
 	domains: DomainTabItem[];
 	activeDomainId: DomainId;
 	onSelectDomain: (id: DomainId) => void;
-	engineStatus: EngineStatus;
-	duckdbVersion: string | null;
-	latestTimingMs: number | null;
-	isBusy?: boolean;
+	settings: WorkbenchSettings;
+	onChangeSettings: (next: WorkbenchSettings) => void;
 	onOpenInfo: () => void;
-	onOpenSettings: () => void;
 }
 
 export function WorkbenchHeader({
 	domains,
 	activeDomainId,
 	onSelectDomain,
-	engineStatus,
-	duckdbVersion,
-	latestTimingMs,
-	isBusy = false,
+	settings,
+	onChangeSettings,
 	onOpenInfo,
-	onOpenSettings,
 }: WorkbenchHeaderProps) {
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement | null>(null);
@@ -40,15 +35,6 @@ export function WorkbenchHeader({
 
 	const activeDomain =
 		domains.find((d) => d.id === activeDomainId) ?? domains[0];
-
-	const statusText =
-		engineStatus === "ready"
-			? isBusy
-				? "Querying"
-				: "Ready"
-			: engineStatus === "loading"
-				? "Booting Wasm..."
-				: "Init Error";
 
 	return (
 		<header className="sticky top-0 z-30 shrink-0 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md select-none">
@@ -85,7 +71,7 @@ export function WorkbenchHeader({
 
 				<div className="flex items-center gap-2 order-3 sm:order-2 w-full sm:w-auto justify-center">
 					<span className="text-[11px] font-medium text-slate-400 shrink-0 whitespace-nowrap">
-						Domain:
+						Select Domain:
 					</span>
 					<div ref={menuRef} className="relative flex-1 sm:flex-initial min-w-0 sm:w-auto">
 						<button
@@ -185,39 +171,6 @@ export function WorkbenchHeader({
 					<button
 						type="button"
 						onClick={onOpenInfo}
-						title="About DuckDB-Wasm in-browser SQL engine"
-						className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-xs font-mono tabular-nums hover:border-slate-700 transition-colors cursor-pointer"
-					>
-						<span
-							className={`h-2 w-2 rounded-full shrink-0 ${
-								engineStatus === "ready"
-									? isBusy
-										? "bg-cyan-400 animate-pulse"
-										: "bg-emerald-400"
-									: engineStatus === "loading"
-										? "bg-amber-400 animate-pulse"
-										: "bg-rose-500"
-							}`}
-						/>
-						<Database className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-						<span className="text-slate-200 font-medium">
-							{engineStatus === "ready"
-								? `DuckDB ${duckdbVersion ?? ""}`.trim()
-								: statusText}
-						</span>
-						{latestTimingMs !== null && engineStatus === "ready" && (
-							<>
-								<span className="hidden md:inline text-slate-700">·</span>
-								<span className="hidden md:inline text-slate-400">
-									{latestTimingMs.toFixed(1)} ms
-								</span>
-							</>
-						)}
-					</button>
-
-					<button
-						type="button"
-						onClick={onOpenInfo}
 						aria-label="About DuckDB Engine"
 						title="About DuckDB Engine"
 						className="rounded-lg border border-slate-800 bg-slate-900/60 p-1.5 text-slate-400 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
@@ -225,15 +178,10 @@ export function WorkbenchHeader({
 						<Info className="h-4 w-4" />
 					</button>
 
-					<button
-						type="button"
-						onClick={onOpenSettings}
-						aria-label="Workbench Settings"
-						title="Settings (Theme, Font Size, Colormap)"
-						className="rounded-lg border border-slate-800 bg-slate-900/60 p-1.5 text-slate-400 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
-					>
-						<Settings className="h-4 w-4" />
-					</button>
+					<SettingsDropdown
+						settings={settings}
+						onChangeSettings={onChangeSettings}
+					/>
 				</div>
 			</div>
 		</header>

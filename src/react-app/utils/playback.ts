@@ -7,7 +7,7 @@ import {
 	type SliceWindow,
 } from "./slice";
 
-export const PLAYBACK_SPEEDS = [0.5, 1, 2, 5, 10, 25] as const;
+export const PLAYBACK_SPEEDS = [1, 5, 10, 25, 50, 100] as const;
 export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 
 export interface PlaybackTimeline {

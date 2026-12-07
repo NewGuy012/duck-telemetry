@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AlertReport } from "../../types/telemetry";
+import { DEFAULT_WORKBENCH_SETTINGS, type AlertReport } from "../../types/telemetry";
 import { FULL_SLICE } from "../../utils/slice";
 import { AlertsModal } from "../AlertsModal";
 import { CollapsiblePanel } from "../CollapsiblePanel";
@@ -10,8 +10,12 @@ import { ControlBar } from "../ControlBar";
 import { EngineersAnalysis } from "../EngineersAnalysis";
 import { Activity } from "../icons";
 import { PlaybackBar } from "../PlaybackBar";
+import { SettingsDropdown } from "../SettingsDropdown";
+import { StackedTraces } from "../StackedTraces";
 import { findNearestXIndex, isMonotonicAscending } from "../uiHelpers";
+import { WorkbenchFooter } from "../WorkbenchFooter";
 import { WorkbenchHeader } from "../WorkbenchHeader";
+import { WorkbenchModal } from "../WorkbenchModal";
 
 const noop = () => {};
 
@@ -24,16 +28,57 @@ describe("UI Components & Canvas Helpers", () => {
 				],
 				activeDomainId: "ev",
 				onSelectDomain: noop,
-				engineStatus: "ready",
-				duckdbVersion: "v2.0.1",
-				latestTimingMs: 12.3,
+				settings: DEFAULT_WORKBENCH_SETTINGS,
+				onChangeSettings: noop,
 				onOpenInfo: noop,
-				onOpenSettings: noop,
 			}),
 		);
-		expect(headerHtml).toContain("Domain:");
+		expect(headerHtml).toContain("Select Domain:");
 		expect(headerHtml).toContain("EV Battery");
 		expect(headerHtml).not.toContain("hidden xl:inline");
+		expect(headerHtml).not.toContain("DuckDB v2.0.1");
+
+		const settingsHtml = renderToStaticMarkup(
+			createElement(SettingsDropdown, {
+				settings: DEFAULT_WORKBENCH_SETTINGS,
+				onChangeSettings: noop,
+				defaultOpen: true,
+			}),
+		);
+		expect(settingsHtml).toContain("Settings");
+		expect(settingsHtml).toContain("Reset");
+		expect(settingsHtml).toContain("Spatial Colormap");
+		expect(settingsHtml).not.toContain("Workbench Settings");
+		expect(settingsHtml).not.toContain("Customize theme, typography scale");
+
+		const modalHtml = renderToStaticMarkup(
+			createElement(WorkbenchModal, {
+				onClose: noop,
+				engineStatus: "ready",
+				duckdbVersion: "v2.0.1",
+				latestTimingMs: 16,
+				rowCount: 10000,
+				activeDomainName: "EV Battery",
+				activeCodename: "ThermalLab",
+				featureBadge: "Window AVG",
+				accentColor: "#34d399",
+			}),
+		);
+		expect(modalHtml).toContain("About DuckDB");
+		expect(modalHtml).not.toContain('role="tab"');
+
+		const footerHtml = renderToStaticMarkup(
+			createElement(WorkbenchFooter, {
+				engineStatus: "ready",
+				duckdbVersion: "v2.0.1",
+				latestTimingMs: 16,
+				onOpenInfo: noop,
+			}),
+		);
+		expect(footerHtml).toContain("<footer");
+		expect(footerHtml).toContain("justify-end");
+		expect(footerHtml).toContain("DuckDB v2.0.1");
+		expect(footerHtml).toContain("16.0 ms");
 
 		const panelHtml = renderToStaticMarkup(
 			createElement(CollapsiblePanel, {
@@ -85,34 +130,62 @@ describe("UI Components & Canvas Helpers", () => {
 		expect(collapsedControlHtml).toContain("flex-nowrap items-center justify-between");
 		expect(collapsedControlHtml).toContain("hidden xl:flex items-center");
 
-		const playbackHtml = renderToStaticMarkup(
-			createElement(PlaybackBar, {
-				timeline: {
-					startIdx: 0,
-					endIdx: 4,
-					timesSec: new Float64Array([0, 10, 20, 30, 45]),
-					totalDurationSec: 45,
-				},
-				queryResult: null,
-				xColumn: "bucket_s",
-				xUnit: "s",
-				accentColor: "#34d399",
-				isPlaying: false,
-				hasActiveCursor: false,
-				speed: 1,
-				loop: false,
-				isSliced: true,
-				onTogglePlay: noop,
-				onRestart: noop,
-				onStop: noop,
-				onSeekTime: noop,
-				onChangeSpeed: noop,
-				onToggleLoop: noop,
-			}),
-		);
+		const playbackEl = createElement(PlaybackBar, {
+			embedded: true,
+			timeline: {
+				startIdx: 0,
+				endIdx: 4,
+				timesSec: new Float64Array([0, 10, 20, 30, 45]),
+				totalDurationSec: 45,
+			},
+			queryResult: null,
+			xColumn: "bucket_s",
+			xUnit: "s",
+			accentColor: "#34d399",
+			isPlaying: false,
+			hasActiveCursor: false,
+			speed: 1,
+			loop: false,
+			isSliced: true,
+			onTogglePlay: noop,
+			onRestart: noop,
+			onStop: noop,
+			onSeekTime: noop,
+			onChangeSpeed: noop,
+			onToggleLoop: noop,
+		});
+		const playbackHtml = renderToStaticMarkup(playbackEl);
 		expect(playbackHtml).toContain("00:45.0");
 		expect(playbackHtml).toContain('aria-valuenow="0"');
 		expect(playbackHtml).toContain("Slice");
+		expect(playbackHtml).toContain("<select");
+		expect(playbackHtml).toContain('aria-label="Playback speed"');
+		expect(playbackHtml).toContain("100×");
+		expect(playbackHtml).toContain("border-t border-slate-800/80");
+
+		const tracesHtml = renderToStaticMarkup(
+			createElement(StackedTraces, {
+				traces: [],
+				selectedColumns: [],
+				onToggleColumn: noop,
+				onSelectDefaults: noop,
+				onSelectAll: noop,
+				xColumn: "bucket_s",
+				xLabel: "Time",
+				xUnit: "s",
+				accentColor: "#34d399",
+				queryResult: null,
+				sliceWindow: FULL_SLICE,
+				isOpen: true,
+				onToggleOpen: noop,
+				onChangeSlice: noop,
+				onHoverIndex: noop,
+				footer: playbackEl,
+			}),
+		);
+		expect(tracesHtml).toContain("Telemetry Channels");
+		expect(tracesHtml).toContain("Telemetry real-time playback");
+		expect(tracesHtml).toContain("100×");
 	});
 
 	test("renders Engineer's Analysis KPIs/scope toggle and AlertsModal states", () => {

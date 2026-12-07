@@ -32,6 +32,7 @@ interface PlaybackBarProps {
 	loop: boolean;
 	isSliced?: boolean;
 	disabled?: boolean;
+	embedded?: boolean;
 	onTogglePlay: () => void;
 	onRestart: () => void;
 	onStop: () => void;
@@ -60,6 +61,7 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 			loop,
 			isSliced = false,
 			disabled = false,
+			embedded = false,
 			onTogglePlay,
 			onRestart,
 			onStop,
@@ -180,7 +182,11 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 		return (
 			<section
 				aria-label="Telemetry real-time playback"
-				className="shrink-0 rounded-xl border border-slate-800/90 bg-slate-900/45 px-3.5 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 select-none"
+				className={`shrink-0 px-3.5 py-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 select-none ${
+					embedded
+						? "border-t border-slate-800/80 bg-slate-900/35 rounded-b-xl"
+						: "rounded-xl border border-slate-800/90 bg-slate-900/45"
+				}`}
 			>
 				<div className="flex items-center gap-1.5 shrink-0">
 					<button
@@ -258,7 +264,7 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 					</button>
 				</div>
 
-				<div className="flex-1 min-w-[200px] flex items-center gap-2.5">
+				<div className="flex-1 min-w-[160px] flex items-center gap-2">
 					<div className="shrink-0 flex items-center gap-1 text-[11px] font-mono tabular-nums">
 						<span ref={clockRef} className="text-slate-100 font-medium">
 							00:00.0
@@ -317,44 +323,24 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 					)}
 				</div>
 
-				<div className="ml-auto flex items-center gap-1.5 shrink-0">
-					<span className="hidden md:inline text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+				<label className="ml-auto flex items-center gap-1.5 shrink-0 text-[11px] text-slate-400">
+					<span className="hidden sm:inline text-[10px] font-semibold uppercase tracking-wider text-slate-500">
 						Speed
 					</span>
-					<div
-						role="group"
+					<select
+						disabled={isUnavailable}
+						value={speed}
+						onChange={(e) => onChangeSpeed(Number(e.target.value) as PlaybackSpeed)}
 						aria-label="Playback speed"
-						className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-950/80 p-0.5"
+						className="rounded border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-[11px] font-mono tabular-nums text-slate-100 focus:border-cyan-500/60 focus:outline-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
 					>
-						{PLAYBACK_SPEEDS.map((s) => {
-							const active = speed === s;
-							return (
-								<button
-									key={s}
-									type="button"
-									disabled={isUnavailable}
-									aria-pressed={active}
-									onClick={() => onChangeSpeed(s)}
-									style={
-										active
-											? {
-													backgroundColor: `${accentColor}22`,
-													color: accentColor,
-												}
-											: undefined
-									}
-									className={`rounded-md px-1.5 py-0.5 text-[10px] font-mono tabular-nums transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-										active
-											? "font-semibold"
-											: "text-slate-400 hover:text-slate-200"
-									}`}
-								>
-									{s}×
-								</button>
-							);
-						})}
-					</div>
-				</div>
+						{PLAYBACK_SPEEDS.map((s) => (
+							<option key={s} value={s}>
+								{s}×
+							</option>
+						))}
+					</select>
+				</label>
 			</section>
 		);
 	},

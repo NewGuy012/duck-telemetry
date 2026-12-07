@@ -7,6 +7,7 @@ import {
 	useRef,
 	useState,
 	type PointerEvent,
+	type ReactNode,
 } from "react";
 import { Activity } from "./icons";
 import type {
@@ -60,6 +61,7 @@ interface StackedTracesProps {
 	onHoverIndex: (index: number | null) => void;
 	isPlaying?: boolean;
 	isLoading?: boolean;
+	footer?: ReactNode;
 }
 
 interface PanelMetrics {
@@ -164,6 +166,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			onHoverIndex,
 			isPlaying = false,
 			isLoading = false,
+			footer,
 		},
 		ref,
 	) {
@@ -925,7 +928,9 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 
 				<div
 					ref={scrollWrapRef}
-					className="relative flex-1 min-h-0 rounded-b-xl overflow-y-auto overflow-x-hidden bg-slate-950/40"
+					className={`relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-slate-950/40 ${
+						footer ? "" : "rounded-b-xl"
+					}`}
 				>
 					<div
 						ref={chartHostRef}
@@ -990,6 +995,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 						</div>
 					)}
 				</div>
+				{footer}
 			</CollapsiblePanel>
 		);
 	},

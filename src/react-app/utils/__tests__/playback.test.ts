@@ -6,6 +6,7 @@ import {
 	findPlaybackIndexAtTime,
 	formatPlaybackClock,
 	getElapsedForIndex,
+	PLAYBACK_SPEEDS,
 } from "../playback";
 import { FULL_SLICE } from "../slice";
 
@@ -73,5 +74,6 @@ describe("Telemetry Playback Timeline", () => {
 		expect(formatPlaybackClock(24.34)).toBe("00:24.3");
 		expect(formatPlaybackClock(65.8)).toBe("01:05.8");
 		expect(formatPlaybackClock(5000)).toBe("1:23:20.0");
+		expect([...PLAYBACK_SPEEDS]).toEqual([1, 5, 10, 25, 50, 100]);
 	});
 });

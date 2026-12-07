@@ -16,8 +16,9 @@ import {
 	StackedTraces,
 	type StackedTracesHandle,
 } from "./components/StackedTraces";
+import { WorkbenchFooter } from "./components/WorkbenchFooter";
 import { WorkbenchHeader, type DomainTabItem } from "./components/WorkbenchHeader";
-import { WorkbenchModal, type ModalTab } from "./components/WorkbenchModal";
+import { WorkbenchModal } from "./components/WorkbenchModal";
 import { CARTRIDGES, getCartridgeById } from "./cartridges";
 import {
 	analyzeCartridgeAlerts,
@@ -53,7 +54,7 @@ import {
 } from "./types/telemetry";
 
 type PanelKey = "controls" | "spatial" | "analysis" | "traces" | "sql";
-type ActiveModal = ModalTab | "alerts" | null;
+type ActiveModal = "info" | "alerts" | null;
 
 const INITIAL_PANELS: Record<PanelKey, boolean> = {
 	controls: false,
@@ -463,6 +464,18 @@ export default function App() {
 		}
 	}, [playbackTimeline, syncPlayhead]);
 
+	// Restore scrubber DOM state if the Time Series panel is re-opened while paused on a cursor.
+	useEffect(() => {
+		if (!panels.traces || !playbackTimeline) return;
+		if (!playbackRef.current.isPlaying && !playbackRef.current.hasActiveCursor) {
+			return;
+		}
+		playbackBarRef.current?.setCursor(
+			playbackIndexRef.current,
+			playbackElapsedRef.current,
+		);
+	}, [panels.traces, playbackTimeline]);
+
 	// 60fps imperative playback loop (updates canvas overlays and scrubber DOM without React re-renders).
 	useEffect(() => {
 		if (!isPlaying || !playbackTimeline) return;
@@ -609,15 +622,12 @@ export default function App() {
 				domains={themedDomainTabs}
 				activeDomainId={activeDomainId}
 				onSelectDomain={handleSelectDomain}
-				engineStatus={status}
-				duckdbVersion={version}
-				latestTimingMs={latestTimingMs}
-				isBusy={isQuerying}
+				settings={settings}
+				onChangeSettings={setSettings}
 				onOpenInfo={() => openModal("info")}
-				onOpenSettings={() => openModal("settings")}
 			/>
 
-			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-4 pb-6 flex flex-col gap-3.5 sm:gap-4">
+			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-4 pb-5 flex flex-col gap-3.5 sm:gap-4">
 				<ControlBar
 					subtitle={activeCartridge.subtitle}
 					accentColor={displayAccentColor}
@@ -628,27 +638,6 @@ export default function App() {
 					onChange={handleParamChange}
 					onReset={handleResetParams}
 					disabled={status !== "ready"}
-				/>
-
-				<PlaybackBar
-					ref={playbackBarRef}
-					timeline={playbackTimeline}
-					queryResult={queryResult}
-					xColumn={activeCartridge.xColumn}
-					xUnit={activeCartridge.xUnit}
-					accentColor={displayAccentColor}
-					isPlaying={effectivePlaying}
-					hasActiveCursor={effectiveCursor}
-					speed={playbackSpeed}
-					loop={loopPlayback}
-					isSliced={isSliceActive(sliceWindow)}
-					disabled={status !== "ready" || isBusyLoading}
-					onTogglePlay={handleTogglePlay}
-					onRestart={handleRestartPlayback}
-					onStop={handleStopPlayback}
-					onSeekTime={handleSeekTime}
-					onChangeSpeed={setPlaybackSpeed}
-					onToggleLoop={() => setLoopPlayback((prev) => !prev)}
 				/>
 
 				{topAlertError && (
@@ -755,6 +744,29 @@ export default function App() {
 								onHoverIndex={handleTraceHover}
 								isPlaying={effectivePlaying}
 								isLoading={isBusyLoading}
+								footer={
+									<PlaybackBar
+										ref={playbackBarRef}
+										embedded
+										timeline={playbackTimeline}
+										queryResult={queryResult}
+										xColumn={activeCartridge.xColumn}
+										xUnit={activeCartridge.xUnit}
+										accentColor={displayAccentColor}
+										isPlaying={effectivePlaying}
+										hasActiveCursor={effectiveCursor}
+										speed={playbackSpeed}
+										loop={loopPlayback}
+										isSliced={isSliceActive(sliceWindow)}
+										disabled={status !== "ready" || isBusyLoading}
+										onTogglePlay={handleTogglePlay}
+										onRestart={handleRestartPlayback}
+										onStop={handleStopPlayback}
+										onSeekTime={handleSeekTime}
+										onChangeSpeed={setPlaybackSpeed}
+										onToggleLoop={() => setLoopPlayback((prev) => !prev)}
+									/>
+								}
 							/>
 						</section>
 
@@ -788,13 +800,17 @@ export default function App() {
 				</main>
 			</div>
 
-			{(activeModal === "info" || activeModal === "settings") && (
+			<WorkbenchFooter
+				engineStatus={status}
+				duckdbVersion={version}
+				latestTimingMs={latestTimingMs}
+				isBusy={isQuerying}
+				onOpenInfo={() => openModal("info")}
+			/>
+
+			{activeModal === "info" && (
 				<WorkbenchModal
-					activeTab={activeModal}
-					onChangeTab={setActiveModal}
 					onClose={() => setActiveModal(null)}
-					settings={settings}
-					onChangeSettings={setSettings}
 					engineStatus={status}
 					duckdbVersion={version}
 					latestTimingMs={latestTimingMs}
