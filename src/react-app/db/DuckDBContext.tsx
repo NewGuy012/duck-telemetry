@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+	ensureCartridgeInit,
 	getDuckDBEngine,
 	runDuckDBExplain,
 	runDuckDBQuery,
-	runDuckDBStatement,
 } from "./duckdb";
 import { DuckDBContext, type EngineStatus } from "./useDuckDB";
 
@@ -28,42 +28,34 @@ export function DuckDBProvider({ children }: { children: ReactNode }) {
 			} catch (err) {
 				if (cancelled) return;
 				setInitError(
-					err instanceof Error ? err.message : "Failed to initialize DuckDB-Wasm",
+					err instanceof Error
+						? err.message
+						: "Failed to initialize DuckDB-Wasm",
 				);
 				setStatus("error");
 			}
 		}
 
 		void boot();
-
 		return () => {
 			cancelled = true;
 		};
 	}, []);
 
-	const executeQuery = useCallback((sql: string) => runDuckDBQuery(sql), []);
-	const executeStatement = useCallback(
-		(sql: string) => runDuckDBStatement(sql),
-		[],
-	);
-	const explainQuery = useCallback(
-		(sql: string) => runDuckDBExplain(sql),
-		[],
+	const value = useMemo(
+		() => ({
+			status,
+			version,
+			versionTimingMs,
+			initError,
+			ensureCartridgeInit,
+			executeQuery: runDuckDBQuery,
+			explainQuery: runDuckDBExplain,
+		}),
+		[status, version, versionTimingMs, initError],
 	);
 
 	return (
-		<DuckDBContext.Provider
-			value={{
-				status,
-				version,
-				versionTimingMs,
-				initError,
-				executeQuery,
-				executeStatement,
-				explainQuery,
-			}}
-		>
-			{children}
-		</DuckDBContext.Provider>
+		<DuckDBContext.Provider value={value}>{children}</DuckDBContext.Provider>
 	);
 }

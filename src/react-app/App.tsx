@@ -131,7 +131,7 @@ export default function App() {
 		version,
 		versionTimingMs,
 		initError,
-		executeStatement,
+		ensureCartridgeInit,
 		executeQuery,
 		explainQuery,
 	} = useDuckDB();
@@ -185,7 +185,6 @@ export default function App() {
 		}
 	}, [settings]);
 
-	const initializedDomainsRef = useRef<Set<DomainId>>(new Set());
 	const requestIdRef = useRef(0);
 	const spatialRef = useRef<SpatialCanvasHandle | null>(null);
 	const tracesRef = useRef<StackedTracesHandle | null>(null);
@@ -224,10 +223,7 @@ export default function App() {
 			setIsQuerying(true);
 			setQueryError(null);
 			try {
-				if (!initializedDomainsRef.current.has(cartridge.id)) {
-					await executeStatement(cartridge.initSql);
-					initializedDomainsRef.current.add(cartridge.id);
-				}
+				await ensureCartridgeInit(cartridge.id, cartridge.initSql);
 				const result = await executeQuery(sql);
 				if (requestIdRef.current !== currentId) return;
 				setQueryResult(result);
@@ -249,7 +245,7 @@ export default function App() {
 		activeCartridge,
 		activeSql,
 		customSql,
-		executeStatement,
+		ensureCartridgeInit,
 		executeQuery,
 	]);
 

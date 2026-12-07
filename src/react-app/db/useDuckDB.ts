@@ -8,8 +8,8 @@ export interface DuckDBContextValue {
 	version: string | null;
 	versionTimingMs: number | null;
 	initError: string | null;
+	ensureCartridgeInit: (cartridgeId: string, initSql: string) => Promise<void>;
 	executeQuery: (sql: string) => Promise<QueryResult>;
-	executeStatement: (sql: string) => Promise<number>;
 	explainQuery: (
 		sql: string,
 	) => Promise<{ plan: string; executionTimeMs: number }>;
