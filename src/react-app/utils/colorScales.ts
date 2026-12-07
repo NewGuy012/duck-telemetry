@@ -1,3 +1,5 @@
+import { clamp } from "./slice";
+
 export type ColorScaleKind = "sequential" | "diverging";
 
 export type ColormapPreset =
@@ -41,79 +43,73 @@ export const COLORMAP_OPTIONS: ColormapOption[] = [
 	},
 ];
 
-interface RGB {
-	r: number;
-	g: number;
-	b: number;
-}
+type RGB = readonly [number, number, number];
 
-const SEQUENTIAL_PRESETS: Record<ColormapPreset, RGB[]> = {
+const SEQUENTIAL_PRESETS: Record<ColormapPreset, readonly RGB[]> = {
 	telemetry: [
-		{ r: 59, g: 130, b: 246 }, // cobalt
-		{ r: 34, g: 211, b: 238 }, // cyan
-		{ r: 250, g: 204, b: 21 }, // amber
-		{ r: 244, g: 63, b: 94 }, // rose
+		[59, 130, 246],
+		[34, 211, 238],
+		[250, 204, 21],
+		[244, 63, 94],
 	],
 	viridis: [
-		{ r: 68, g: 1, b: 84 },
-		{ r: 49, g: 104, b: 142 },
-		{ r: 53, g: 183, b: 121 },
-		{ r: 253, g: 231, b: 37 },
+		[68, 1, 84],
+		[49, 104, 142],
+		[53, 183, 121],
+		[253, 231, 37],
 	],
 	plasma: [
-		{ r: 13, g: 8, b: 135 },
-		{ r: 156, g: 23, b: 158 },
-		{ r: 237, g: 121, b: 83 },
-		{ r: 240, g: 249, b: 33 },
+		[13, 8, 135],
+		[156, 23, 158],
+		[237, 121, 83],
+		[240, 249, 33],
 	],
 	turbo: [
-		{ r: 48, g: 18, b: 59 },
-		{ r: 40, g: 188, b: 235 },
-		{ r: 164, g: 252, b: 60 },
-		{ r: 251, g: 126, b: 33 },
-		{ r: 122, g: 4, b: 3 },
+		[48, 18, 59],
+		[40, 188, 235],
+		[164, 252, 60],
+		[251, 126, 33],
+		[122, 4, 3],
 	],
 	thermal: [
-		{ r: 51, g: 65, b: 85 },
-		{ r: 187, g: 55, b: 84 },
-		{ r: 249, g: 142, b: 9 },
-		{ r: 252, g: 255, b: 164 },
+		[51, 65, 85],
+		[187, 55, 84],
+		[249, 142, 9],
+		[252, 255, 164],
 	],
 };
 
-const DIVERGING_PRESETS: Record<ColormapPreset, RGB[]> = {
+const DIVERGING_PRESETS: Record<ColormapPreset, readonly RGB[]> = {
 	telemetry: [
-		{ r: 16, g: 185, b: 129 }, // emerald (negative / gain)
-		{ r: 148, g: 163, b: 184 }, // slate-400 (neutral 0)
-		{ r: 244, g: 63, b: 94 }, // rose (positive / loss)
+		[16, 185, 129],
+		[148, 163, 184],
+		[244, 63, 94],
 	],
 	viridis: [
-		{ r: 124, g: 58, b: 237 },
-		{ r: 148, g: 163, b: 184 },
-		{ r: 234, g: 179, b: 8 },
+		[124, 58, 237],
+		[148, 163, 184],
+		[234, 179, 8],
 	],
 	plasma: [
-		{ r: 56, g: 189, b: 248 },
-		{ r: 148, g: 163, b: 184 },
-		{ r: 249, g: 115, b: 22 },
+		[56, 189, 248],
+		[148, 163, 184],
+		[249, 115, 22],
 	],
 	turbo: [
-		{ r: 6, g: 182, b: 212 },
-		{ r: 148, g: 163, b: 184 },
-		{ r: 239, g: 68, b: 68 },
+		[6, 182, 212],
+		[148, 163, 184],
+		[239, 68, 68],
 	],
 	thermal: [
-		{ r: 59, g: 130, b: 246 },
-		{ r: 148, g: 163, b: 184 },
-		{ r: 249, g: 115, b: 22 },
+		[59, 130, 246],
+		[148, 163, 184],
+		[249, 115, 22],
 	],
 };
 
-function lerpColor(a: RGB, b: RGB, t: number): string {
-	const r = Math.round(a.r + (b.r - a.r) * t);
-	const g = Math.round(a.g + (b.g - a.g) * t);
-	const bl = Math.round(a.b + (b.b - a.b) * t);
-	return `rgb(${r},${g},${bl})`;
+function getStops(kind: ColorScaleKind, preset: ColormapPreset): readonly RGB[] {
+	const map = kind === "diverging" ? DIVERGING_PRESETS : SEQUENTIAL_PRESETS;
+	return map[preset] ?? map.telemetry;
 }
 
 export function interpolateScale(
@@ -121,15 +117,17 @@ export function interpolateScale(
 	kind: ColorScaleKind,
 	preset: ColormapPreset = "telemetry",
 ): string {
-	const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0.5));
-	const stops =
-		kind === "diverging"
-			? DIVERGING_PRESETS[preset]
-			: SEQUENTIAL_PRESETS[preset];
+	const clamped = clamp(Number.isFinite(t) ? t : 0.5, 0, 1);
+	const stops = getStops(kind, preset);
 	const scaled = clamped * (stops.length - 1);
 	const idx = Math.min(stops.length - 2, Math.floor(scaled));
-	const localT = scaled - idx;
-	return lerpColor(stops[idx], stops[idx + 1], localT);
+	const f = scaled - idx;
+	const a = stops[idx];
+	const b = stops[idx + 1];
+	const r = Math.round(a[0] + (b[0] - a[0]) * f);
+	const g = Math.round(a[1] + (b[1] - a[1]) * f);
+	const bl = Math.round(a[2] + (b[2] - a[2]) * f);
+	return `rgb(${r},${g},${bl})`;
 }
 
 export function computeScaleBounds(
@@ -146,42 +144,29 @@ export function computeScaleBounds(
 		if (v > max) max = v;
 	}
 
-	if (!Number.isFinite(min) || !Number.isFinite(max)) {
-		return { min: 0, max: 1 };
-	}
+	if (!Number.isFinite(min) || !Number.isFinite(max)) return { min: 0, max: 1 };
 
 	if (kind === "diverging") {
 		const absMax = Math.max(Math.abs(min), Math.abs(max), 1e-6);
 		return { min: -absMax, max: absMax };
 	}
 
-	if (min === max) {
-		return { min: min - 0.5, max: max + 0.5 };
-	}
-
-	return { min, max };
+	return min === max ? { min: min - 0.5, max: max + 0.5 } : { min, max };
 }
 
-export function normalizeValue(
-	value: number,
-	min: number,
-	max: number,
-): number {
+export function normalizeValue(value: number, min: number, max: number): number {
 	if (!Number.isFinite(value) || max === min) return 0.5;
-	return Math.max(0, Math.min(1, (value - min) / (max - min)));
+	return clamp((value - min) / (max - min), 0, 1);
 }
 
 export function buildLegendGradient(
 	kind: ColorScaleKind,
 	preset: ColormapPreset = "telemetry",
 ): string {
-	const stops =
-		kind === "diverging"
-			? DIVERGING_PRESETS[preset]
-			: SEQUENTIAL_PRESETS[preset];
-	const cssStops = stops.map((c, idx) => {
+	const stops = getStops(kind, preset);
+	const cssStops = stops.map(([r, g, b], idx) => {
 		const pct = Math.round((idx / (stops.length - 1)) * 100);
-		return `rgb(${c.r},${c.g},${c.b}) ${pct}%`;
+		return `rgb(${r},${g},${b}) ${pct}%`;
 	});
 	return `linear-gradient(90deg, ${cssStops.join(", ")})`;
 }

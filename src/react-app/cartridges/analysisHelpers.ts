@@ -1,4 +1,7 @@
-import type { TelemetryColumn } from "../types/telemetry";
+import type { ControlDef, TelemetryColumn } from "../types/telemetry";
+import { clamp, getAxisBounds } from "../utils/slice";
+
+export type MetricMode = "max" | "min" | "maxAbs";
 
 export interface ExtremeWindowResult {
 	peakIndex: number;
@@ -15,37 +18,57 @@ export interface FlagClusterResult {
 	pointCount: number;
 }
 
-/**
- * Computes minimum and maximum finite values of the horizontal axis column.
- */
-export function getAxisBounds(
-	xArr: TelemetryColumn | undefined,
-	rowCount: number,
-): { xMin: number; xMax: number } {
-	if (!xArr || rowCount <= 0) return { xMin: 0, xMax: 100 };
-	let xMin = Number.POSITIVE_INFINITY;
-	let xMax = Number.NEGATIVE_INFINITY;
-	for (let i = 0; i < rowCount; i++) {
-		const v = Number(xArr[i]);
-		if (!Number.isFinite(v)) continue;
-		if (v < xMin) xMin = v;
-		if (v > xMax) xMax = v;
-	}
-	if (!Number.isFinite(xMin) || !Number.isFinite(xMax)) {
-		return { xMin: 0, xMax: 100 };
-	}
-	return { xMin, xMax: Math.max(xMax, xMin + 1e-6) };
+function stepDecimals(step: number): number {
+	const s = String(step);
+	const dot = s.indexOf(".");
+	return dot === -1 ? 0 : s.length - dot - 1;
 }
 
-/**
- * Finds the global extremum (max, min, or maxAbs) within optional axis bounds
- * and returns a padded slice window centered around the event.
- */
+function scoreMetric(val: number, mode: MetricMode): number {
+	return mode === "max" ? val : mode === "min" ? -val : Math.abs(val);
+}
+
+export function getDefaultParams(controls: ControlDef[]): Record<string, number> {
+	const out: Record<string, number> = {};
+	for (const c of controls) out[c.id] = c.defaultValue;
+	return out;
+}
+
+/** Clamps cartridge slider values to finite, step-aligned control bounds before SQL interpolation. */
+export function resolveParams(
+	controls: ControlDef[],
+	params: Record<string, number>,
+): Record<string, number> {
+	const out: Record<string, number> = {};
+	for (const c of controls) {
+		const raw = params[c.id];
+		const finite =
+			typeof raw === "number" && Number.isFinite(raw) ? raw : c.defaultValue;
+		const clamped = clamp(finite, c.min, c.max);
+		const decimals = stepDecimals(c.step);
+		out[c.id] =
+			decimals === 0 ? Math.round(clamped) : Number(clamped.toFixed(decimals));
+	}
+	return out;
+}
+
+export function formatMetricSuffix(
+	col: TelemetryColumn | undefined,
+	index: number,
+	format: (value: number) => string,
+): string {
+	const raw = col?.[index];
+	if (raw === undefined) return "";
+	const num = Number(raw);
+	return Number.isFinite(num) ? ` · ${format(num)}` : "";
+}
+
+/** Finds the global extremum within optional axis bounds and returns a padded slice window. */
 export function findExtremeWindow(
 	xArr: TelemetryColumn | undefined,
 	metricArr: TelemetryColumn | undefined,
 	rowCount: number,
-	mode: "max" | "min" | "maxAbs",
+	mode: MetricMode,
 	padX: number,
 	rangeFilter?: { minX?: number; maxX?: number },
 ): ExtremeWindowResult | null {
@@ -63,8 +86,7 @@ export function findExtremeWindow(
 		if (rangeFilter?.minX !== undefined && xv < rangeFilter.minX) continue;
 		if (rangeFilter?.maxX !== undefined && xv > rangeFilter.maxX) continue;
 
-		const score =
-			mode === "max" ? mv : mode === "min" ? -mv : Math.abs(mv);
+		const score = scoreMetric(mv, mode);
 		if (score > bestScore) {
 			bestScore = score;
 			bestIdx = i;
@@ -82,10 +104,7 @@ export function findExtremeWindow(
 	};
 }
 
-/**
- * Groups contiguous flagged rows (`flag >= 1`) separated by at most `mergeGapX`
- * and returns clusters sorted by peak metric magnitude descending.
- */
+/** Groups nearby flagged rows (`flag >= 1`) and sorts clusters by peak metric magnitude descending. */
 export function findFlagClusters(
 	xArr: TelemetryColumn | undefined,
 	flagArr: TelemetryColumn | undefined,
@@ -93,7 +112,7 @@ export function findFlagClusters(
 	rowCount: number,
 	mergeGapX: number,
 	padX: number,
-	metricMode: "max" | "min" | "maxAbs" = "max",
+	metricMode: MetricMode = "max",
 ): FlagClusterResult[] {
 	if (!xArr || !flagArr || rowCount <= 0) return [];
 	const { xMin, xMax } = getAxisBounds(xArr, rowCount);
@@ -116,12 +135,7 @@ export function findFlagClusters(
 
 		const mv = metricArr ? Number(metricArr[i]) : 1;
 		const val = Number.isFinite(mv) ? mv : 0;
-		const score =
-			metricMode === "max"
-				? val
-				: metricMode === "min"
-					? -val
-					: Math.abs(val);
+		const score = scoreMetric(val, metricMode);
 
 		if (!active || xv - active.rawEndX > mergeGapX) {
 			if (active) rawClusters.push(active);

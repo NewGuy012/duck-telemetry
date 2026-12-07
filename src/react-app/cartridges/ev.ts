@@ -1,5 +1,31 @@
-import type { DomainConfig, EngineeringInsight } from "../types/telemetry";
-import { findExtremeWindow, findFlagClusters } from "./analysisHelpers";
+import type { ControlDef, DomainConfig, EngineeringInsight } from "../types/telemetry";
+import {
+	findExtremeWindow,
+	findFlagClusters,
+	formatMetricSuffix,
+	resolveParams,
+} from "./analysisHelpers";
+
+const EV_CONTROLS: ControlDef[] = [
+	{
+		id: "bucketSeconds",
+		label: "Downsample",
+		min: 1,
+		max: 30,
+		step: 1,
+		defaultValue: 5,
+		unit: "s",
+	},
+	{
+		id: "tempAlertC",
+		label: "Temp Alert",
+		min: 32,
+		max: 50,
+		step: 1,
+		defaultValue: 42,
+		unit: "°C",
+	},
+];
 
 export const evCartridge: DomainConfig = {
 	id: "ev",
@@ -11,26 +37,7 @@ export const evCartridge: DomainConfig = {
 	xColumn: "bucket_s",
 	xLabel: "Elapsed Drive Time",
 	xUnit: "s",
-	controls: [
-		{
-			id: "bucketSeconds",
-			label: "Downsample",
-			min: 1,
-			max: 30,
-			step: 1,
-			defaultValue: 5,
-			unit: "s",
-		},
-		{
-			id: "tempAlertC",
-			label: "Temp Alert",
-			min: 32,
-			max: 50,
-			step: 1,
-			defaultValue: 42,
-			unit: "°C",
-		},
-	],
+	controls: EV_CONTROLS,
 	spatial: {
 		title: "Mountain Drive Route (km)",
 		description:
@@ -226,8 +233,7 @@ SELECT
 FROM electrical;
 `.trim(),
 	buildQuery: (params) => {
-		const bucketSeconds = Math.max(1, Math.round(params.bucketSeconds ?? 5));
-		const tempAlertC = Math.round(params.tempAlertC ?? 42);
+		const { bucketSeconds, tempAlertC } = resolveParams(EV_CONTROLS, params);
 
 		return `WITH bucketed AS (
 	SELECT
@@ -275,7 +281,7 @@ ORDER BY bucket_s;`;
 		const xArr = result.columnData.bucket_s;
 		if (!xArr || result.rowCount === 0) return insights;
 
-		const tempAlertC = Math.round(params.tempAlertC ?? 42);
+		const { tempAlertC } = resolveParams(EV_CONTROLS, params);
 		const thermalClusters = findFlagClusters(
 			xArr,
 			result.columnData.is_thermal_alert,
@@ -336,9 +342,11 @@ ORDER BY bucket_s;`;
 			150,
 		);
 		if (peakDischarge) {
-			const voltVal = result.columnData.voltage_v?.[peakDischarge.peakIndex];
-			const voltText =
-				voltVal !== undefined ? ` · ${Number(voltVal).toFixed(0)} V` : "";
+			const voltText = formatMetricSuffix(
+				result.columnData.voltage_v,
+				peakDischarge.peakIndex,
+				(v) => `${v.toFixed(0)} V`,
+			);
 			insights.push({
 				id: "ev-peak-discharge",
 				title: "Peak Climb Discharge & Voltage Sag",

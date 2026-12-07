@@ -7,7 +7,7 @@ import {
 	RotateCcw,
 	ShieldAlert,
 } from "lucide-react";
-import { getAxisBounds } from "../cartridges/analysisHelpers";
+import { getAxisBounds } from "../utils/slice";
 import type {
 	EngineeringInsight,
 	InsightSeverity,

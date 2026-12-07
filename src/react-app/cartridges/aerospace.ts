@@ -1,5 +1,32 @@
-import type { DomainConfig, EngineeringInsight } from "../types/telemetry";
-import { findExtremeWindow, findFlagClusters } from "./analysisHelpers";
+import type { ControlDef, DomainConfig, EngineeringInsight } from "../types/telemetry";
+import {
+	findExtremeWindow,
+	findFlagClusters,
+	formatMetricSuffix,
+	resolveParams,
+} from "./analysisHelpers";
+
+const AEROSPACE_CONTROLS: ControlDef[] = [
+	{
+		id: "gForceLimit",
+		label: "G-Load Limit",
+		min: 1.2,
+		max: 2.5,
+		step: 0.05,
+		defaultValue: 1.55,
+		unit: "G",
+		format: (v) => `±${v.toFixed(2)} G`,
+	},
+	{
+		id: "egtLimit",
+		label: "EGT Limit",
+		min: 720,
+		max: 900,
+		step: 10,
+		defaultValue: 810,
+		unit: "°C",
+	},
+];
 
 export const aerospaceCartridge: DomainConfig = {
 	id: "aerospace",
@@ -11,27 +38,7 @@ export const aerospaceCartridge: DomainConfig = {
 	xColumn: "time_s",
 	xLabel: "Flight Time",
 	xUnit: "s",
-	controls: [
-		{
-			id: "gForceLimit",
-			label: "G-Load Limit",
-			min: 1.2,
-			max: 2.5,
-			step: 0.05,
-			defaultValue: 1.55,
-			unit: "G",
-			format: (v) => `±${v.toFixed(2)} G`,
-		},
-		{
-			id: "egtLimit",
-			label: "EGT Limit",
-			min: 720,
-			max: 900,
-			step: 10,
-			defaultValue: 810,
-			unit: "°C",
-		},
-	],
+	controls: AEROSPACE_CONTROLS,
 	spatial: {
 		title: "Flight Path Trajectory (km)",
 		description:
@@ -222,8 +229,10 @@ SELECT
 FROM seq;
 `.trim(),
 	buildQuery: (params) => {
-		const gLimit = Number((params.gForceLimit ?? 1.55).toFixed(2));
-		const egtLimit = Math.round(params.egtLimit ?? 810);
+		const { gForceLimit: gLimit, egtLimit } = resolveParams(
+			AEROSPACE_CONTROLS,
+			params,
+		);
 
 		return `WITH windowed AS (
 	SELECT
@@ -290,8 +299,10 @@ ORDER BY time_s;`;
 		const xArr = result.columnData.time_s;
 		if (!xArr || result.rowCount === 0) return insights;
 
-		const gLimit = Number((params.gForceLimit ?? 1.55).toFixed(2));
-		const egtLimit = Math.round(params.egtLimit ?? 810);
+		const { gForceLimit: gLimit, egtLimit } = resolveParams(
+			AEROSPACE_CONTROLS,
+			params,
+		);
 
 		const cruiseAnomaly = findFlagClusters(
 			xArr,
@@ -363,9 +374,11 @@ ORDER BY time_s;`;
 			{ minX: 0, maxX: 300 },
 		);
 		if (takeoffEgt) {
-			const n1Val = result.columnData.n1_pct?.[takeoffEgt.peakIndex];
-			const n1Text =
-				n1Val !== undefined ? ` · ${Number(n1Val).toFixed(0)}% N1` : "";
+			const n1Text = formatMetricSuffix(
+				result.columnData.n1_pct,
+				takeoffEgt.peakIndex,
+				(v) => `${v.toFixed(0)}% N1`,
+			);
 			insights.push({
 				id: "aero-takeoff-thermal",
 				title: "Takeoff Thrust Thermal Peak",

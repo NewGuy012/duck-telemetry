@@ -1,5 +1,32 @@
-import type { DomainConfig, EngineeringInsight } from "../types/telemetry";
-import { findExtremeWindow, findFlagClusters } from "./analysisHelpers";
+import type { ControlDef, DomainConfig, EngineeringInsight } from "../types/telemetry";
+import {
+	findExtremeWindow,
+	findFlagClusters,
+	formatMetricSuffix,
+	resolveParams,
+} from "./analysisHelpers";
+
+const MOTORSPORT_CONTROLS: ControlDef[] = [
+	{
+		id: "brakeThreshold",
+		label: "Brake Threshold",
+		min: 20,
+		max: 95,
+		step: 5,
+		defaultValue: 65,
+		unit: "%",
+		format: (v) => `${v}%`,
+	},
+	{
+		id: "smoothWindow",
+		label: "Smoothing",
+		min: 1,
+		max: 25,
+		step: 2,
+		defaultValue: 5,
+		unit: "pts",
+	},
+];
 
 export const motorsportCartridge: DomainConfig = {
 	id: "motorsport",
@@ -11,27 +38,7 @@ export const motorsportCartridge: DomainConfig = {
 	xColumn: "distance_m",
 	xLabel: "Track Distance",
 	xUnit: "m",
-	controls: [
-		{
-			id: "brakeThreshold",
-			label: "Brake Threshold",
-			min: 20,
-			max: 95,
-			step: 5,
-			defaultValue: 65,
-			unit: "%",
-			format: (v) => `${v}%`,
-		},
-		{
-			id: "smoothWindow",
-			label: "Smoothing",
-			min: 1,
-			max: 25,
-			step: 2,
-			defaultValue: 5,
-			unit: "pts",
-		},
-	],
+	controls: MOTORSPORT_CONTROLS,
 	spatial: {
 		title: "Circuit Projection (Lap B vs Lap A)",
 		description:
@@ -263,8 +270,10 @@ SELECT
 FROM deltas;
 `.trim(),
 	buildQuery: (params) => {
-		const brakeThreshold = Math.round(params.brakeThreshold ?? 65);
-		const smoothWindow = Math.max(1, Math.round(params.smoothWindow ?? 5));
+		const { brakeThreshold, smoothWindow } = resolveParams(
+			MOTORSPORT_CONTROLS,
+			params,
+		);
 		const halfWindow = Math.floor(smoothWindow / 2);
 
 		return `WITH aligned AS (
@@ -350,7 +359,10 @@ ORDER BY distance_m;`;
 		const xArr = result.columnData.distance_m;
 		if (!xArr || result.rowCount === 0) return insights;
 
-		const threshold = Math.round(params.brakeThreshold ?? 65);
+		const { brakeThreshold: threshold } = resolveParams(
+			MOTORSPORT_CONTROLS,
+			params,
+		);
 		const brakeClusters = findFlagClusters(
 			xArr,
 			result.columnData.is_braking_zone,
@@ -363,11 +375,11 @@ ORDER BY distance_m;`;
 
 		const primaryBrake = brakeClusters[0];
 		if (primaryBrake) {
-			const minLongG = result.columnData.long_g?.[primaryBrake.peakIndex];
-			const gText =
-				minLongG !== undefined && Number.isFinite(Number(minLongG))
-					? ` · ${Number(minLongG).toFixed(1)} G`
-					: "";
+			const gText = formatMetricSuffix(
+				result.columnData.long_g,
+				primaryBrake.peakIndex,
+				(v) => `${v.toFixed(1)} G`,
+			);
 			insights.push({
 				id: "ms-braking-primary",
 				title: "Peak Heavy Braking Zone",
@@ -458,9 +470,11 @@ ORDER BY distance_m;`;
 			180,
 		);
 		if (peakRpm) {
-			const gear = result.columnData.gear?.[peakRpm.peakIndex];
-			const gearText =
-				gear !== undefined ? ` · Gear ${Math.round(Number(gear))}` : "";
+			const gearText = formatMetricSuffix(
+				result.columnData.gear,
+				peakRpm.peakIndex,
+				(v) => `Gear ${Math.round(v)}`,
+			);
 			insights.push({
 				id: "ms-rpm-peak",
 				title: "High-RPM Straight / Rev Ceiling",
