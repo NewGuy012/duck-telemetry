@@ -86,7 +86,12 @@ describe("TelemetrySQL Cartridges", () => {
 			bucketSeconds: -5,
 			tempAlertC: Number.POSITIVE_INFINITY,
 		});
-		expect(clamped).toEqual({ bucketSeconds: 1, tempAlertC: 42 });
+		expect(clamped).toEqual({
+			bucketSeconds: 1,
+			tempAlertC: 42,
+			packCapacityKwh: 75,
+			powerLimitKw: 65,
+		});
 	});
 });
 
