@@ -3,7 +3,6 @@
 	"description": "TelemetrySQL — Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm",
 	"dependencies": {
 		"@duckdb/duckdb-wasm": "1.33.1-dev128.0",
-		"echarts": "^6.1.0",
 		"lucide-react": "^1.88.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1"

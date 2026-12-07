@@ -9,16 +9,13 @@ import {
 	type MouseEvent,
 	type PointerEvent,
 } from "react";
-import {
-	ChevronDown,
-	Focus,
-	MapPin,
-	RotateCcw,
-	X,
-	ZoomIn,
-	ZoomOut,
-} from "lucide-react";
-import type { QueryResult, SpatialConfig, ThemeMode } from "../types/telemetry";
+import { Focus, MapPin, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import type {
+	QueryResult,
+	SpatialConfig,
+	TelemetryColumn,
+	ThemeMode,
+} from "../types/telemetry";
 import {
 	buildLegendGradient,
 	computeScaleBounds,
@@ -26,7 +23,16 @@ import {
 	normalizeValue,
 	type ColormapPreset,
 } from "../utils/colorScales";
-import type { SliceWindow } from "./TimeSliceBar";
+import {
+	clamp,
+	FULL_SLICE,
+	getAxisBounds,
+	isSliceActive,
+	rangeToSliceWindow,
+	sliceWindowToRange,
+	type SliceWindow,
+} from "../utils/slice";
+import { CollapsiblePanel } from "./CollapsiblePanel";
 
 export interface SpatialCanvasHandle {
 	setHoverIndex: (index: number | null) => void;
@@ -100,32 +106,42 @@ function unprojectPoint(
 	};
 }
 
+function drawCircle(
+	ctx: CanvasRenderingContext2D,
+	px: number,
+	py: number,
+	r: number,
+	fill?: string,
+	stroke?: string,
+	lineWidth = 1,
+) {
+	ctx.beginPath();
+	ctx.arc(px, py, r, 0, Math.PI * 2);
+	if (fill) {
+		ctx.fillStyle = fill;
+		ctx.fill();
+	}
+	if (stroke) {
+		ctx.strokeStyle = stroke;
+		ctx.lineWidth = lineWidth;
+		ctx.stroke();
+	}
+}
+
 function drawPinBadge(
 	ctx: CanvasRenderingContext2D,
 	px: number,
 	py: number,
 	label: string,
 	color: string,
-	isDark = true,
+	isDark: boolean,
 ) {
 	ctx.save();
-	ctx.fillStyle = isDark ? "#020617" : "#ffffff";
-	ctx.beginPath();
-	ctx.arc(px, py, 7, 0, Math.PI * 2);
-	ctx.fill();
-
-	ctx.strokeStyle = color;
-	ctx.lineWidth = 2;
-	ctx.stroke();
-
-	ctx.fillStyle = color;
-	ctx.beginPath();
-	ctx.arc(px, py, 3, 0, Math.PI * 2);
-	ctx.fill();
+	drawCircle(ctx, px, py, 7, isDark ? "#020617" : "#ffffff", color, 2);
+	drawCircle(ctx, px, py, 3, color);
 
 	ctx.font = "600 10px ui-monospace, monospace";
-	const textW = ctx.measureText(label).width;
-	const pillW = textW + 10;
+	const pillW = ctx.measureText(label).width + 10;
 	const pillX = px - pillW / 2;
 	const pillY = py - 24;
 
@@ -142,6 +158,64 @@ function drawPinBadge(
 	ctx.textBaseline = "middle";
 	ctx.fillText(label, px, pillY + 7.5);
 	ctx.restore();
+}
+
+function computeSpatialBounds(
+	xArr: TelemetryColumn,
+	yArr: TelemetryColumn,
+	n: number,
+	include?: (i: number) => boolean,
+) {
+	let minX = Number.POSITIVE_INFINITY;
+	let maxX = Number.NEGATIVE_INFINITY;
+	let minY = Number.POSITIVE_INFINITY;
+	let maxY = Number.NEGATIVE_INFINITY;
+	for (let i = 0; i < n; i++) {
+		if (include && !include(i)) continue;
+		const vx = Number(xArr[i]);
+		const vy = Number(yArr[i]);
+		if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+		if (vx < minX) minX = vx;
+		if (vx > maxX) maxX = vx;
+		if (vy < minY) minY = vy;
+		if (vy > maxY) maxY = vy;
+	}
+	return Number.isFinite(minX) && Number.isFinite(minY)
+		? { minX, maxX, minY, maxY }
+		: null;
+}
+
+function tracePolyline(
+	ctx: CanvasRenderingContext2D,
+	xArr: TelemetryColumn,
+	yArr: TelemetryColumn,
+	n: number,
+	stride: number,
+	t: ProjectionTransform,
+	include?: (i: number) => boolean,
+): boolean {
+	ctx.beginPath();
+	let started = false;
+	for (let i = 0; i < n; i += stride) {
+		if (include && !include(i)) {
+			started = false;
+			continue;
+		}
+		const vx = Number(xArr[i]);
+		const vy = Number(yArr[i]);
+		if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
+			started = false;
+			continue;
+		}
+		const pt = projectPoint(vx, vy, t);
+		if (!started) {
+			ctx.moveTo(pt.px, pt.py);
+			started = true;
+		} else {
+			ctx.lineTo(pt.px, pt.py);
+		}
+	}
+	return started;
 }
 
 export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>(
@@ -171,6 +245,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const transformRef = useRef<ProjectionTransform | null>(null);
 		const lastHoverIdxRef = useRef<number | null>(null);
 		const rafHoverRef = useRef<number | null>(null);
+		const mapViewRef = useRef<MapViewport>(DEFAULT_VIEWPORT);
 		const panDragRef = useRef<{
 			startClientX: number;
 			startClientY: number;
@@ -188,124 +263,91 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const [fitSlice, setFitSlice] = useState(false);
 		const [pendingStartIdx, setPendingStartIdx] = useState<number | null>(null);
 
-		const activeColorOption = useMemo(() => {
-			return (
-				config.colorOptions.find((o) => o.column === selectedColorCol) ??
-				config.colorOptions.find(
-					(o) => o.column === config.defaultColorColumn,
-				) ??
-				config.colorOptions[0]
-			);
-		}, [config.colorOptions, config.defaultColorColumn, selectedColorCol]);
+		useEffect(() => {
+			mapViewRef.current = mapView;
+		}, [mapView]);
 
-		// Measure container cleanly with ResizeObserver
+		const activeColorOption = useMemo(
+			() =>
+				config.colorOptions.find((o) => o.column === selectedColorCol) ??
+				config.colorOptions.find((o) => o.column === config.defaultColorColumn) ??
+				config.colorOptions[0],
+			[config.colorOptions, config.defaultColorColumn, selectedColorCol],
+		);
+
 		useEffect(() => {
 			if (!isOpen) return;
 			const el = containerRef.current;
 			if (!el) return;
-
 			const observer = new ResizeObserver((entries) => {
 				for (const entry of entries) {
 					const { width, height } = entry.contentRect;
-					setSize({
-						width: Math.floor(width),
-						height: Math.floor(height),
-					});
+					setSize({ width: Math.floor(width), height: Math.floor(height) });
 				}
 			});
 			observer.observe(el);
 			return () => observer.disconnect();
 		}, [isOpen]);
 
-		useEffect(() => {
-			return () => {
+		useEffect(
+			() => () => {
 				if (rafHoverRef.current !== null) {
 					window.cancelAnimationFrame(rafHoverRef.current);
 				}
-			};
-		}, []);
+			},
+			[],
+		);
 
-		// Allow Escape key to cancel pending click-to-slice start point
 		useEffect(() => {
 			if (pendingStartIdx === null) return;
 			const onKeyDown = (e: KeyboardEvent) => {
-				if (e.key === "Escape") {
-					setPendingStartIdx(null);
-				}
+				if (e.key === "Escape") setPendingStartIdx(null);
 			};
 			window.addEventListener("keydown", onKeyDown);
 			return () => window.removeEventListener("keydown", onKeyDown);
 		}, [pendingStartIdx]);
 
-		// Compute x-axis bounds & sliced range
 		const sliceInfo = useMemo(() => {
-			const isSliced =
-				Boolean(sliceWindow) &&
-				((sliceWindow?.startPct ?? 0) > 0.05 ||
-					(sliceWindow?.endPct ?? 100) < 99.95);
-
+			const sliced = isSliceActive(sliceWindow);
 			if (!queryResult || queryResult.rowCount === 0) {
 				return { isSliced: false, xMin: 0, xMax: 100, startVal: 0, endVal: 0 };
 			}
-			const xArr = queryResult.columnData[xColumn];
-			if (!xArr || xArr.length === 0) {
-				return { isSliced: false, xMin: 0, xMax: 100, startVal: 0, endVal: 0 };
-			}
-			let xMin = Number.POSITIVE_INFINITY;
-			let xMax = Number.NEGATIVE_INFINITY;
-			for (let i = 0; i < queryResult.rowCount; i++) {
-				const v = Number(xArr[i]);
-				if (!Number.isFinite(v)) continue;
-				if (v < xMin) xMin = v;
-				if (v > xMax) xMax = v;
-			}
-			if (!Number.isFinite(xMin) || !Number.isFinite(xMax)) {
-				return { isSliced: false, xMin: 0, xMax: 100, startVal: 0, endVal: 0 };
-			}
-			const span = Math.max(xMax - xMin, 1e-6);
-			const sPct = sliceWindow?.startPct ?? 0;
-			const ePct = sliceWindow?.endPct ?? 100;
-			return {
-				isSliced,
-				xMin,
-				xMax,
-				startVal: xMin + (sPct / 100) * span,
-				endVal: xMin + (ePct / 100) * span,
-			};
+			const { xMin, xMax } = getAxisBounds(
+				queryResult.columnData[xColumn],
+				queryResult.rowCount,
+			);
+			const { startVal, endVal } = sliceWindowToRange(sliceWindow, xMin, xMax);
+			return { isSliced: sliced, xMin, xMax, startVal, endVal };
 		}, [queryResult, xColumn, sliceWindow]);
 
 		const activeFitSlice = fitSlice && sliceInfo.isSliced;
 
-		// Wheel zoom centered on mouse cursor
+		// Wheel zoom centered on cursor (preventDefault synchronously via mapViewRef).
 		useEffect(() => {
 			if (!isOpen) return;
 			const el = containerRef.current;
 			if (!el) return;
 
 			const handleWheel = (e: WheelEvent) => {
+				const prev = mapViewRef.current;
+				if (e.deltaY > 0 && prev.zoom <= 1.01) return;
+				e.preventDefault();
+
 				const rect = el.getBoundingClientRect();
 				const mx = e.clientX - rect.left;
 				const my = e.clientY - rect.top;
-
-				setMapView((prev) => {
-					if (e.deltaY > 0 && prev.zoom <= 1.01) {
-						return prev;
-					}
-					e.preventDefault();
-					const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-					const nextZoom = Math.min(16, Math.max(1, prev.zoom * factor));
-					if (nextZoom <= 1.001) {
-						return DEFAULT_VIEWPORT;
-					}
-					const cx = rect.width / 2;
-					const cy = rect.height / 2;
-					const ratio = nextZoom / prev.zoom;
-					return {
-						zoom: nextZoom,
-						panX: mx - cx - (mx - cx - prev.panX) * ratio,
-						panY: my - cy - (my - cy - prev.panY) * ratio,
-					};
-				});
+				const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+				const nextZoom = clamp(prev.zoom * factor, 1, 16);
+				const next =
+					nextZoom <= 1.001
+						? DEFAULT_VIEWPORT
+						: {
+								zoom: nextZoom,
+								panX: mx - rect.width / 2 - (mx - rect.width / 2 - prev.panX) * (nextZoom / prev.zoom),
+								panY: my - rect.height / 2 - (my - rect.height / 2 - prev.panY) * (nextZoom / prev.zoom),
+							};
+				mapViewRef.current = next;
+				setMapView(next);
 			};
 
 			el.addEventListener("wheel", handleWheel, { passive: false });
@@ -313,12 +355,11 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		}, [isOpen]);
 
 		const scaleBounds = useMemo(() => {
-			if (!queryResult || !activeColorOption) {
-				return { min: 0, max: 1 };
-			}
+			if (!queryResult || !activeColorOption) return { min: 0, max: 1 };
 			const col = queryResult.columnData[activeColorOption.column];
-			if (!col) return { min: 0, max: 1 };
-			return computeScaleBounds(col, activeColorOption.scale);
+			return col
+				? computeScaleBounds(col, activeColorOption.scale)
+				: { min: 0, max: 1 };
 		}, [queryResult, activeColorOption]);
 
 		const flaggedCount = useMemo(() => {
@@ -338,315 +379,12 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			return count;
 		}, [queryResult, config.flagColumn, xColumn, sliceInfo]);
 
-		// Draw static spatial trajectory layer when data, color column, slice, viewport, or size changes
-		useEffect(() => {
-			if (!isOpen) return;
-			const canvas = baseCanvasRef.current;
-			const overlay = overlayCanvasRef.current;
-			if (!canvas || !overlay || size.width <= 0 || size.height <= 0) return;
-
-			const dpr = Math.min(window.devicePixelRatio || 1, 2);
-			for (const c of [canvas, overlay]) {
-				c.width = Math.floor(size.width * dpr);
-				c.height = Math.floor(size.height * dpr);
-			}
-
-			const ctx = canvas.getContext("2d");
-			const overlayCtx = overlay.getContext("2d");
-			if (!ctx || !overlayCtx) return;
-
-			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-			ctx.clearRect(0, 0, size.width, size.height);
-			overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-			overlayCtx.clearRect(0, 0, size.width, size.height);
-
-			const isDark = theme === "dark";
-
-			// Subtle coordinate background grid
-			ctx.save();
-			ctx.strokeStyle = isDark
-				? "rgba(148, 163, 184, 0.055)"
-				: "rgba(15, 23, 42, 0.06)";
-			ctx.lineWidth = 1;
-			const gridStep = 48;
-			for (let gx = gridStep; gx < size.width; gx += gridStep) {
-				ctx.beginPath();
-				ctx.moveTo(gx, 0);
-				ctx.lineTo(gx, size.height);
-				ctx.stroke();
-			}
-			for (let gy = gridStep; gy < size.height; gy += gridStep) {
-				ctx.beginPath();
-				ctx.moveTo(0, gy);
-				ctx.lineTo(size.width, gy);
-				ctx.stroke();
-			}
-			ctx.restore();
-
-			if (!queryResult || queryResult.rowCount === 0) {
-				transformRef.current = null;
-				return;
-			}
-
-			const xArr = queryResult.columnData[config.xColumn];
-			const yArr = queryResult.columnData[config.yColumn];
-			const axisArr = queryResult.columnData[xColumn];
-			if (!xArr || !yArr) {
-				transformRef.current = null;
-				return;
-			}
-
-			const colorArr = activeColorOption
-				? queryResult.columnData[activeColorOption.column]
-				: undefined;
-			const flagArr = config.flagColumn
-				? queryResult.columnData[config.flagColumn]
-				: undefined;
-
-			let minX = Number.POSITIVE_INFINITY;
-			let maxX = Number.NEGATIVE_INFINITY;
-			let minY = Number.POSITIVE_INFINITY;
-			let maxY = Number.NEGATIVE_INFINITY;
-
-			const n = queryResult.rowCount;
-			const isInSlice = (idx: number): boolean => {
-				if (!sliceInfo.isSliced || !axisArr) return true;
-				const xv = Number(axisArr[idx]);
-				return xv >= sliceInfo.startVal && xv <= sliceInfo.endVal;
-			};
-
-			for (let i = 0; i < n; i++) {
-				if (activeFitSlice && !isInSlice(i)) continue;
-				const vx = Number(xArr[i]);
-				const vy = Number(yArr[i]);
-				if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-				if (vx < minX) minX = vx;
-				if (vx > maxX) maxX = vx;
-				if (vy < minY) minY = vy;
-				if (vy > maxY) maxY = vy;
-			}
-
-			if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
-				for (let i = 0; i < n; i++) {
-					const vx = Number(xArr[i]);
-					const vy = Number(yArr[i]);
-					if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-					if (vx < minX) minX = vx;
-					if (vx > maxX) maxX = vx;
-					if (vy < minY) minY = vy;
-					if (vy > maxY) maxY = vy;
-				}
-			}
-
-			if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
-				transformRef.current = null;
-				return;
-			}
-
-			const padX = Math.max(24, Math.min(40, Math.round(size.width * 0.05)));
-			const padY = Math.max(24, Math.min(40, Math.round(size.height * 0.055)));
-			const spanX = Math.max(maxX - minX, 1e-6);
-			const spanY = Math.max(maxY - minY, 1e-6);
-			const usableW = Math.max(size.width - padX * 2, 1);
-			const usableH = Math.max(size.height - padY * 2, 1);
-			const baseScale = Math.min(usableW / spanX, usableH / spanY);
-			const baseOffsetX = (size.width - spanX * baseScale) / 2;
-			const baseOffsetY = (size.height - spanY * baseScale) / 2;
-
-			const transform: ProjectionTransform = {
-				minX,
-				minY,
-				baseScale,
-				baseOffsetX,
-				baseOffsetY,
-				zoom: mapView.zoom,
-				panX: mapView.panX,
-				panY: mapView.panY,
-				width: size.width,
-				height: size.height,
-			};
-			transformRef.current = transform;
-
-			const stride = n > 12000 ? Math.ceil(n / 8000) : 1;
-
-			// Base track outline
-			ctx.save();
-			ctx.beginPath();
-			let started = false;
-			for (let i = 0; i < n; i += stride) {
-				const vx = Number(xArr[i]);
-				const vy = Number(yArr[i]);
-				if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-				const pt = projectPoint(vx, vy, transform);
-				if (!started) {
-					ctx.moveTo(pt.px, pt.py);
-					started = true;
-				} else {
-					ctx.lineTo(pt.px, pt.py);
-				}
-			}
-			if (config.closedLoop && started && n > 2) {
-				const dxClose = Number(xArr[n - 1]) - Number(xArr[0]);
-				const dyClose = Number(yArr[n - 1]) - Number(yArr[0]);
-				const gap = Math.hypot(dxClose, dyClose);
-				if (gap < Math.max(spanX, spanY) * 0.08) {
-					ctx.closePath();
-				}
-			}
-			ctx.strokeStyle = sliceInfo.isSliced
-				? isDark
-					? "rgba(51, 65, 85, 0.45)"
-					: "rgba(148, 163, 184, 0.45)"
-				: isDark
-					? "rgba(30, 41, 59, 0.85)"
-					: "rgba(203, 213, 225, 0.9)";
-			ctx.lineWidth = sliceInfo.isSliced ? 5 : 8;
-			ctx.lineCap = "round";
-			ctx.lineJoin = "round";
-			ctx.stroke();
-
-			// Colored telemetry segments
-			const kind = activeColorOption?.scale ?? "sequential";
-			if (sliceInfo.isSliced) {
-				ctx.beginPath();
-				let sliceStarted = false;
-				for (let i = 0; i < n; i += stride) {
-					if (!isInSlice(i)) {
-						sliceStarted = false;
-						continue;
-					}
-					const vx = Number(xArr[i]);
-					const vy = Number(yArr[i]);
-					if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-					const pt = projectPoint(vx, vy, transform);
-					if (!sliceStarted) {
-						ctx.moveTo(pt.px, pt.py);
-						sliceStarted = true;
-					} else {
-						ctx.lineTo(pt.px, pt.py);
-					}
-				}
-				ctx.strokeStyle = isDark
-					? "rgba(15, 23, 42, 0.9)"
-					: "rgba(226, 232, 240, 0.95)";
-				ctx.lineWidth = 8.5;
-				ctx.stroke();
-			}
-
-			ctx.lineWidth = sliceInfo.isSliced ? 3.75 : 3.25;
-			ctx.lineCap = "round";
-			let prevPt: { px: number; py: number } | null = null;
-			for (let i = 0; i < n; i += stride) {
-				if (!isInSlice(i)) {
-					prevPt = null;
-					continue;
-				}
-				const vx = Number(xArr[i]);
-				const vy = Number(yArr[i]);
-				if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
-					prevPt = null;
-					continue;
-				}
-				const pt = projectPoint(vx, vy, transform);
-				if (prevPt) {
-					const rawC = colorArr ? Number(colorArr[i]) : 0.5;
-					const norm = normalizeValue(rawC, scaleBounds.min, scaleBounds.max);
-					ctx.strokeStyle = interpolateScale(norm, kind, colormap);
-					ctx.beginPath();
-					ctx.moveTo(prevPt.px, prevPt.py);
-					ctx.lineTo(pt.px, pt.py);
-					ctx.stroke();
-				}
-				prevPt = pt;
-			}
-
-			// Flagged markers
-			if (flagArr) {
-				ctx.fillStyle = config.flagColor ?? "#f43f5e";
-				const flagStep = Math.max(1, Math.floor(n / 2500));
-				for (let i = 0; i < n; i += flagStep) {
-					if (Number(flagArr[i]) < 1 || !isInSlice(i)) continue;
-					const vx = Number(xArr[i]);
-					const vy = Number(yArr[i]);
-					if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-					const pt = projectPoint(vx, vy, transform);
-					ctx.beginPath();
-					ctx.arc(pt.px, pt.py, 2.75, 0, Math.PI * 2);
-					ctx.fill();
-				}
-			}
-
-			// Start anchor dot
-			const startX = Number(xArr[0]);
-			const startY = Number(yArr[0]);
-			if (Number.isFinite(startX) && Number.isFinite(startY)) {
-				const startPt = projectPoint(startX, startY, transform);
-				ctx.fillStyle = isDark ? "#020617" : "#ffffff";
-				ctx.beginPath();
-				ctx.arc(startPt.px, startPt.py, 6, 0, Math.PI * 2);
-				ctx.fill();
-
-				ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
-				ctx.beginPath();
-				ctx.arc(startPt.px, startPt.py, 4, 0, Math.PI * 2);
-				ctx.fill();
-			}
-
-			// Slice start / end markers when sliced
-			if (sliceInfo.isSliced && axisArr) {
-				let sliceFirst = -1;
-				let sliceLast = -1;
-				for (let i = 0; i < n; i++) {
-					if (isInSlice(i)) {
-						if (sliceFirst === -1) sliceFirst = i;
-						sliceLast = i;
-					}
-				}
-				if (sliceFirst >= 0 && sliceLast >= 0) {
-					const pStart = projectPoint(
-						Number(xArr[sliceFirst]),
-						Number(yArr[sliceFirst]),
-						transform,
-					);
-					const pEnd = projectPoint(
-						Number(xArr[sliceLast]),
-						Number(yArr[sliceLast]),
-						transform,
-					);
-					drawPinBadge(ctx, pStart.px, pStart.py, "S", "#10b981", isDark);
-					drawPinBadge(ctx, pEnd.px, pEnd.py, "E", accentColor, isDark);
-				}
-			}
-
-			ctx.restore();
-		}, [
-			queryResult,
-			size,
-			config.xColumn,
-			config.yColumn,
-			config.closedLoop,
-			config.flagColumn,
-			config.flagColor,
-			xColumn,
-			accentColor,
-			activeColorOption,
-			scaleBounds,
-			sliceInfo,
-			activeFitSlice,
-			mapView,
-			colormap,
-			theme,
-			isOpen,
-		]);
-
-		// Render overlay canvas (hover target + pending click-slice start pin & live segment preview)
 		const renderOverlay = useCallback(
 			(hoverIdx: number | null) => {
 				const overlay = overlayCanvasRef.current;
 				const hud = hudRef.current;
 				const transform = transformRef.current;
 				if (!overlay || !transform) return;
-
 				const ctx = overlay.getContext("2d");
 				if (!ctx) return;
 
@@ -657,8 +395,8 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				const xArr = queryResult?.columnData[config.xColumn];
 				const yArr = queryResult?.columnData[config.yColumn];
 				const axisArr = queryResult?.columnData[xColumn];
+				const isDark = theme === "dark";
 
-				// Draw live slice preview path + pending start pin when user clicked first slice point
 				if (
 					pendingStartIdx !== null &&
 					queryResult &&
@@ -667,7 +405,12 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					pendingStartIdx >= 0 &&
 					pendingStartIdx < queryResult.rowCount
 				) {
-					if (hoverIdx !== null && axisArr && hoverIdx >= 0 && hoverIdx < queryResult.rowCount) {
+					if (
+						hoverIdx !== null &&
+						axisArr &&
+						hoverIdx >= 0 &&
+						hoverIdx < queryResult.rowCount
+					) {
 						const x1 = Number(axisArr[pendingStartIdx]);
 						const x2 = Number(axisArr[hoverIdx]);
 						const lo = Math.min(x1, x2);
@@ -677,26 +420,17 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 								? Math.ceil(queryResult.rowCount / 6000)
 								: 1;
 						ctx.save();
-						ctx.beginPath();
-						let started = false;
-						for (let i = 0; i < queryResult.rowCount; i += stride) {
-							const ax = Number(axisArr[i]);
-							if (ax < lo || ax > hi) {
-								started = false;
-								continue;
-							}
-							const pt = projectPoint(Number(xArr[i]), Number(yArr[i]), transform);
-							if (!started) {
-								ctx.moveTo(pt.px, pt.py);
-								started = true;
-							} else {
-								ctx.lineTo(pt.px, pt.py);
-							}
+						if (
+							tracePolyline(ctx, xArr, yArr, queryResult.rowCount, stride, transform, (i) => {
+								const ax = Number(axisArr[i]);
+								return ax >= lo && ax <= hi;
+							})
+						) {
+							ctx.strokeStyle = "#34d399";
+							ctx.lineWidth = 4.5;
+							ctx.lineCap = "round";
+							ctx.stroke();
 						}
-						ctx.strokeStyle = "#34d399";
-						ctx.lineWidth = 4.5;
-						ctx.lineCap = "round";
-						ctx.stroke();
 						ctx.restore();
 					}
 
@@ -704,14 +438,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					const sy = Number(yArr[pendingStartIdx]);
 					if (Number.isFinite(sx) && Number.isFinite(sy)) {
 						const sPt = projectPoint(sx, sy, transform);
-						drawPinBadge(
-							ctx,
-							sPt.px,
-							sPt.py,
-							"START",
-							"#10b981",
-							theme === "dark",
-						);
+						drawPinBadge(ctx, sPt.px, sPt.py, "START", "#10b981", isDark);
 					}
 				}
 
@@ -738,44 +465,31 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				if (!Number.isFinite(vx) || !Number.isFinite(vy)) return;
 
 				const pt = projectPoint(vx, vy, transform);
-				const isDark = theme === "dark";
-
 				ctx.save();
-				ctx.fillStyle = isDark
-					? "rgba(248, 250, 252, 0.18)"
-					: "rgba(15, 23, 42, 0.12)";
-				ctx.beginPath();
-				ctx.arc(pt.px, pt.py, 12, 0, Math.PI * 2);
-				ctx.fill();
-
-				ctx.strokeStyle = accentColor;
-				ctx.lineWidth = 2.5;
-				ctx.beginPath();
-				ctx.arc(pt.px, pt.py, 6.5, 0, Math.PI * 2);
-				ctx.stroke();
-
-				ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
-				ctx.beginPath();
-				ctx.arc(pt.px, pt.py, 3, 0, Math.PI * 2);
-				ctx.fill();
+				drawCircle(
+					ctx,
+					pt.px,
+					pt.py,
+					12,
+					isDark ? "rgba(248, 250, 252, 0.18)" : "rgba(15, 23, 42, 0.12)",
+				);
+				drawCircle(ctx, pt.px, pt.py, 6.5, undefined, accentColor, 2.5);
+				drawCircle(ctx, pt.px, pt.py, 3, isDark ? "#f8fafc" : "#0f172a");
 				ctx.restore();
 
 				if (hud) {
-					const axisVal = axisArr?.[hoverIdx];
-					const axisNum = Number(axisVal);
+					const axisNum = Number(axisArr?.[hoverIdx]);
 					if (pendingStartIdx !== null && axisArr) {
 						const startNum = Number(axisArr[pendingStartIdx]);
-						const lo = Math.min(startNum, axisNum);
-						const hi = Math.max(startNum, axisNum);
-						hud.textContent = `Slice preview: ${lo.toFixed(1)} – ${hi.toFixed(1)} ${xUnit} (click to apply)`;
+						hud.textContent = `Slice preview: ${Math.min(startNum, axisNum).toFixed(1)} – ${Math.max(startNum, axisNum).toFixed(1)} ${xUnit} (click to apply)`;
 						hud.dataset.active = "true";
 						return;
 					}
-
-					const metricVal = activeColorOption
-						? queryResult.columnData[activeColorOption.column]?.[hoverIdx]
-						: undefined;
-					const metricNum = Number(metricVal);
+					const metricNum = Number(
+						activeColorOption
+							? queryResult.columnData[activeColorOption.column]?.[hoverIdx]
+							: undefined,
+					);
 					const axisLabel = Number.isFinite(axisNum)
 						? `${xLabel}: ${axisNum.toFixed(1)} ${xUnit}`
 						: "";
@@ -783,9 +497,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 						activeColorOption && Number.isFinite(metricNum)
 							? `${activeColorOption.label}: ${metricNum.toFixed(2)} ${activeColorOption.unit}`
 							: "";
-					hud.textContent = metricLabel
-						? `${axisLabel} · ${metricLabel}`
-						: axisLabel;
+					hud.textContent = metricLabel ? `${axisLabel} · ${metricLabel}` : axisLabel;
 					hud.dataset.active = "true";
 				}
 			},
@@ -803,10 +515,247 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			],
 		);
 
-		// Redraw overlay whenever pendingStartIdx or mapView changes
+		useEffect(() => {
+			if (!isOpen) return;
+			const canvas = baseCanvasRef.current;
+			const overlay = overlayCanvasRef.current;
+			if (!canvas || !overlay || size.width <= 0 || size.height <= 0) return;
+
+			const dpr = Math.min(window.devicePixelRatio || 1, 2);
+			for (const c of [canvas, overlay]) {
+				c.width = Math.floor(size.width * dpr);
+				c.height = Math.floor(size.height * dpr);
+			}
+
+			const ctx = canvas.getContext("2d");
+			if (!ctx) return;
+
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			ctx.clearRect(0, 0, size.width, size.height);
+			const isDark = theme === "dark";
+
+			ctx.save();
+			ctx.strokeStyle = isDark
+				? "rgba(148, 163, 184, 0.055)"
+				: "rgba(15, 23, 42, 0.06)";
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			for (let gx = 48; gx < size.width; gx += 48) {
+				ctx.moveTo(gx, 0);
+				ctx.lineTo(gx, size.height);
+			}
+			for (let gy = 48; gy < size.height; gy += 48) {
+				ctx.moveTo(0, gy);
+				ctx.lineTo(size.width, gy);
+			}
+			ctx.stroke();
+			ctx.restore();
+
+			if (!queryResult || queryResult.rowCount === 0) {
+				transformRef.current = null;
+				return;
+			}
+
+			const xArr = queryResult.columnData[config.xColumn];
+			const yArr = queryResult.columnData[config.yColumn];
+			const axisArr = queryResult.columnData[xColumn];
+			if (!xArr || !yArr) {
+				transformRef.current = null;
+				return;
+			}
+
+			const n = queryResult.rowCount;
+			const isInSlice = (idx: number): boolean => {
+				if (!sliceInfo.isSliced || !axisArr) return true;
+				const xv = Number(axisArr[idx]);
+				return xv >= sliceInfo.startVal && xv <= sliceInfo.endVal;
+			};
+
+			const bounds =
+				(activeFitSlice ? computeSpatialBounds(xArr, yArr, n, isInSlice) : null) ??
+				computeSpatialBounds(xArr, yArr, n);
+			if (!bounds) {
+				transformRef.current = null;
+				return;
+			}
+
+			const padX = clamp(Math.round(size.width * 0.05), 24, 40);
+			const padY = clamp(Math.round(size.height * 0.055), 24, 40);
+			const spanX = Math.max(bounds.maxX - bounds.minX, 1e-6);
+			const spanY = Math.max(bounds.maxY - bounds.minY, 1e-6);
+			const baseScale = Math.min(
+				Math.max(size.width - padX * 2, 1) / spanX,
+				Math.max(size.height - padY * 2, 1) / spanY,
+			);
+			const transform: ProjectionTransform = {
+				minX: bounds.minX,
+				minY: bounds.minY,
+				baseScale,
+				baseOffsetX: (size.width - spanX * baseScale) / 2,
+				baseOffsetY: (size.height - spanY * baseScale) / 2,
+				zoom: mapView.zoom,
+				panX: mapView.panX,
+				panY: mapView.panY,
+				width: size.width,
+				height: size.height,
+			};
+			transformRef.current = transform;
+
+			const colorArr = activeColorOption
+				? queryResult.columnData[activeColorOption.column]
+				: undefined;
+			const flagArr = config.flagColumn
+				? queryResult.columnData[config.flagColumn]
+				: undefined;
+			const stride = n > 12000 ? Math.ceil(n / 8000) : 1;
+
+			ctx.save();
+			const baseStarted = tracePolyline(ctx, xArr, yArr, n, stride, transform);
+			if (config.closedLoop && baseStarted && n > 2) {
+				const gap = Math.hypot(
+					Number(xArr[n - 1]) - Number(xArr[0]),
+					Number(yArr[n - 1]) - Number(yArr[0]),
+				);
+				if (gap < Math.max(spanX, spanY) * 0.08) ctx.closePath();
+			}
+			ctx.strokeStyle = sliceInfo.isSliced
+				? isDark
+					? "rgba(51, 65, 85, 0.45)"
+					: "rgba(148, 163, 184, 0.45)"
+				: isDark
+					? "rgba(30, 41, 59, 0.85)"
+					: "rgba(203, 213, 225, 0.9)";
+			ctx.lineWidth = sliceInfo.isSliced ? 5 : 8;
+			ctx.lineCap = "round";
+			ctx.lineJoin = "round";
+			ctx.stroke();
+
+			if (sliceInfo.isSliced && tracePolyline(ctx, xArr, yArr, n, stride, transform, isInSlice)) {
+				ctx.strokeStyle = isDark ? "rgba(15, 23, 42, 0.9)" : "rgba(226, 232, 240, 0.95)";
+				ctx.lineWidth = 8.5;
+				ctx.stroke();
+			}
+
+			// Batch consecutive same-color segments to keep canvas strokes fast.
+			const kind = activeColorOption?.scale ?? "sequential";
+			ctx.lineWidth = sliceInfo.isSliced ? 3.75 : 3.25;
+			ctx.lineCap = "round";
+			let prevPt: { px: number; py: number } | null = null;
+			let batchColor = "";
+			let batchOpen = false;
+			const flushBatch = () => {
+				if (batchOpen) {
+					ctx.strokeStyle = batchColor;
+					ctx.stroke();
+					batchOpen = false;
+				}
+			};
+			for (let i = 0; i < n; i += stride) {
+				if (!isInSlice(i)) {
+					flushBatch();
+					prevPt = null;
+					continue;
+				}
+				const vx = Number(xArr[i]);
+				const vy = Number(yArr[i]);
+				if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
+					flushBatch();
+					prevPt = null;
+					continue;
+				}
+				const pt = projectPoint(vx, vy, transform);
+				if (prevPt) {
+					const norm = normalizeValue(
+						colorArr ? Number(colorArr[i]) : 0.5,
+						scaleBounds.min,
+						scaleBounds.max,
+					);
+					const segColor = interpolateScale(norm, kind, colormap);
+					if (segColor !== batchColor) {
+						flushBatch();
+						batchColor = segColor;
+						ctx.beginPath();
+						ctx.moveTo(prevPt.px, prevPt.py);
+						batchOpen = true;
+					}
+					ctx.lineTo(pt.px, pt.py);
+				}
+				prevPt = pt;
+			}
+			flushBatch();
+
+			if (flagArr) {
+				ctx.fillStyle = config.flagColor ?? "#f43f5e";
+				const flagStep = Math.max(1, Math.floor(n / 2500));
+				for (let i = 0; i < n; i += flagStep) {
+					if (Number(flagArr[i]) < 1 || !isInSlice(i)) continue;
+					const vx = Number(xArr[i]);
+					const vy = Number(yArr[i]);
+					if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+					const pt = projectPoint(vx, vy, transform);
+					ctx.beginPath();
+					ctx.arc(pt.px, pt.py, 2.75, 0, Math.PI * 2);
+					ctx.fill();
+				}
+			}
+
+			const startX = Number(xArr[0]);
+			const startY = Number(yArr[0]);
+			if (Number.isFinite(startX) && Number.isFinite(startY)) {
+				const startPt = projectPoint(startX, startY, transform);
+				drawCircle(ctx, startPt.px, startPt.py, 6, isDark ? "#020617" : "#ffffff");
+				drawCircle(ctx, startPt.px, startPt.py, 4, isDark ? "#f8fafc" : "#0f172a");
+			}
+
+			if (sliceInfo.isSliced && axisArr) {
+				let sliceFirst = -1;
+				let sliceLast = -1;
+				for (let i = 0; i < n; i++) {
+					if (isInSlice(i)) {
+						if (sliceFirst === -1) sliceFirst = i;
+						sliceLast = i;
+					}
+				}
+				const pins: Array<[number, string, string]> = [
+					[sliceFirst, "S", "#10b981"],
+					[sliceLast, "E", accentColor],
+				];
+				for (const [idx, label, color] of pins) {
+					if (idx < 0) continue;
+					const px = Number(xArr[idx]);
+					const py = Number(yArr[idx]);
+					if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+					const p = projectPoint(px, py, transform);
+					drawPinBadge(ctx, p.px, p.py, label, color, isDark);
+				}
+			}
+
+			ctx.restore();
+			renderOverlay(lastHoverIdxRef.current);
+		}, [
+			queryResult,
+			size,
+			config.xColumn,
+			config.yColumn,
+			config.closedLoop,
+			config.flagColumn,
+			config.flagColor,
+			xColumn,
+			accentColor,
+			activeColorOption,
+			scaleBounds,
+			sliceInfo,
+			activeFitSlice,
+			mapView,
+			colormap,
+			theme,
+			isOpen,
+			renderOverlay,
+		]);
+
 		useEffect(() => {
 			renderOverlay(lastHoverIdxRef.current);
-		}, [renderOverlay, mapView, size, sliceInfo]);
+		}, [renderOverlay]);
 
 		useImperativeHandle(
 			ref,
@@ -823,9 +772,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const findNearestTrackIndex = useCallback(
 			(px: number, py: number, maxDistPx = 32): number | null => {
 				const transform = transformRef.current;
-				if (!transform || !queryResult || queryResult.rowCount === 0) {
-					return null;
-				}
+				if (!transform || !queryResult || queryResult.rowCount === 0) return null;
 				const xArr = queryResult.columnData[config.xColumn];
 				const yArr = queryResult.columnData[config.yColumn];
 				if (!xArr || !yArr) return null;
@@ -837,17 +784,15 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					const vx = Number(xArr[i]);
 					const vy = Number(yArr[i]);
 					if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
-					const dx = vx - worldX;
-					const dy = vy - worldY;
-					const dSq = dx * dx + dy * dy;
+					const dSq = (vx - worldX) ** 2 + (vy - worldY) ** 2;
 					if (dSq < bestDistSq) {
 						bestDistSq = dSq;
 						bestIdx = i;
 					}
 				}
 				const effectiveScale = transform.baseScale * transform.zoom;
-				const pixelDistSq = bestDistSq * effectiveScale * effectiveScale;
-				return bestIdx >= 0 && pixelDistSq <= maxDistPx * maxDistPx
+				return bestIdx >= 0 &&
+					bestDistSq * effectiveScale * effectiveScale <= maxDistPx ** 2
 					? bestIdx
 					: null;
 			},
@@ -897,7 +842,6 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				if (rafHoverRef.current !== null) {
 					window.cancelAnimationFrame(rafHoverRef.current);
 				}
-
 				rafHoverRef.current = window.requestAnimationFrame(() => {
 					rafHoverRef.current = null;
 					const matchedIdx = findNearestTrackIndex(px, py, 32);
@@ -912,9 +856,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		);
 
 		const handlePointerUp = useCallback((e: PointerEvent<HTMLDivElement>) => {
-			if (panDragRef.current) {
-				panDragRef.current = null;
-			}
+			panDragRef.current = null;
 			if (e.currentTarget.hasPointerCapture(e.pointerId)) {
 				e.currentTarget.releasePointerCapture(e.pointerId);
 			}
@@ -931,62 +873,33 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			onHoverIndex?.(null);
 		}, [renderOverlay, onHoverIndex]);
 
-		// Click once to set slice start, click again to set slice end
 		const handleCanvasClick = useCallback(
 			(e: MouseEvent<HTMLDivElement>) => {
 				if (suppressNextClickRef.current) {
 					suppressNextClickRef.current = false;
 					return;
 				}
-				if (e.detail > 1) return;
-
-				const container = containerRef.current;
-				if (!container || !queryResult || queryResult.rowCount === 0) return;
-
-				const rect = container.getBoundingClientRect();
+				if (e.detail > 1 || !containerRef.current || !queryResult || queryResult.rowCount === 0) {
+					return;
+				}
+				const rect = containerRef.current.getBoundingClientRect();
 				const matchedIdx = findNearestTrackIndex(
 					e.clientX - rect.left,
 					e.clientY - rect.top,
 					36,
 				);
 				if (matchedIdx === null) return;
-
 				if (pendingStartIdx === null) {
 					setPendingStartIdx(matchedIdx);
 					return;
 				}
 
 				const axisArr = queryResult.columnData[xColumn];
-				if (!axisArr) {
-					setPendingStartIdx(null);
-					return;
-				}
-
-				const x1 = Number(axisArr[pendingStartIdx]);
-				const x2 = Number(axisArr[matchedIdx]);
-				if (!Number.isFinite(x1) || !Number.isFinite(x2)) {
-					setPendingStartIdx(null);
-					return;
-				}
-
-				const span = Math.max(sliceInfo.xMax - sliceInfo.xMin, 1e-6);
-				const lo = Math.min(x1, x2);
-				const hi = Math.max(x1, x2);
-				let startPct = Math.max(
-					0,
-					Math.min(99.5, ((lo - sliceInfo.xMin) / span) * 100),
-				);
-				let endPct = Math.min(
-					100,
-					Math.max(startPct + 0.5, ((hi - sliceInfo.xMin) / span) * 100),
-				);
-				if (endPct - startPct < 0.5) {
-					startPct = Math.max(0, startPct - 0.25);
-					endPct = Math.min(100, startPct + 0.5);
-				}
-
+				const x1 = axisArr ? Number(axisArr[pendingStartIdx]) : Number.NaN;
+				const x2 = axisArr ? Number(axisArr[matchedIdx]) : Number.NaN;
 				setPendingStartIdx(null);
-				onChangeSlice?.({ startPct, endPct });
+				if (!Number.isFinite(x1) || !Number.isFinite(x2)) return;
+				onChangeSlice?.(rangeToSliceWindow(x1, x2, sliceInfo.xMin, sliceInfo.xMax));
 			},
 			[
 				queryResult,
@@ -1003,19 +916,15 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			setPendingStartIdx(null);
 			setMapView(DEFAULT_VIEWPORT);
 			setFitSlice(false);
-			onChangeSlice?.({ startPct: 0, endPct: 100 });
+			onChangeSlice?.(FULL_SLICE);
 		}, [onChangeSlice]);
 
 		const handleZoomButton = (factor: number) => {
 			setMapView((prev) => {
-				const nextZoom = Math.min(16, Math.max(1, prev.zoom * factor));
+				const nextZoom = clamp(prev.zoom * factor, 1, 16);
 				if (nextZoom <= 1.001) return DEFAULT_VIEWPORT;
 				const ratio = nextZoom / prev.zoom;
-				return {
-					zoom: nextZoom,
-					panX: prev.panX * ratio,
-					panY: prev.panY * ratio,
-				};
+				return { zoom: nextZoom, panX: prev.panX * ratio, panY: prev.panY * ratio };
 			});
 		};
 
@@ -1028,45 +937,31 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			pendingStartIdx !== null;
 
 		return (
-			<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden">
-				{/* Condensed Section Header */}
-				<div
-					title={config.description}
-					className="shrink-0 border-b border-slate-800/80 bg-slate-900/60 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
-				>
-					<div className="flex items-center gap-2 min-w-0 flex-1 basis-40 overflow-hidden">
-						<MapPin
-							className="h-3.5 w-3.5 shrink-0"
-							style={{ color: accentColor }}
-						/>
-						<span
-							className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-							style={{ color: accentColor }}
-						>
-							Spatial View
-						</span>
-						<h2
-							id="spatial-section-title"
-							className="text-xs font-semibold text-slate-100 truncate"
-						>
-							{config.title}
-						</h2>
-					</div>
-
-					<div className="flex items-center gap-2 shrink-0">
-						{isOpen && config.flagLabel && flaggedCount > 0 && (
-							<span
-								title="Points exceeding active threshold parameter"
-								className="hidden sm:inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300"
-							>
+			<CollapsiblePanel
+				titleId="spatial-section-title"
+				eyebrow="Spatial View"
+				title={config.title}
+				icon={MapPin}
+				accentColor={accentColor}
+				isOpen={isOpen}
+				onToggleOpen={onToggleOpen}
+				toggleLabel="spatial view"
+				headerTitleAttr={config.description}
+				actions={
+					isOpen && (
+						<>
+							{config.flagLabel && flaggedCount > 0 && (
 								<span
-									className="h-1.5 w-1.5 rounded-full"
-									style={{ backgroundColor: config.flagColor ?? "#f43f5e" }}
-								/>
-								{flaggedCount.toLocaleString()} {config.flagLabel}
-							</span>
-						)}
-						{isOpen && (
+									title="Points exceeding active threshold parameter"
+									className="hidden sm:inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300"
+								>
+									<span
+										className="h-1.5 w-1.5 rounded-full"
+										style={{ backgroundColor: config.flagColor ?? "#f43f5e" }}
+									/>
+									{flaggedCount.toLocaleString()} {config.flagLabel}
+								</span>
+							)}
 							<label className="flex items-center gap-1.5 text-[11px] text-slate-400">
 								<span className="hidden lg:inline font-medium">Color</span>
 								<select
@@ -1082,28 +977,10 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 									))}
 								</select>
 							</label>
-						)}
-
-						<button
-							type="button"
-							onClick={onToggleOpen}
-							aria-expanded={isOpen}
-							aria-label={isOpen ? "Collapse spatial view" : "Expand spatial view"}
-							className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
-						>
-							<span>{isOpen ? "Hide" : "Show"}</span>
-							<ChevronDown
-								className={`h-3 w-3 transition-transform duration-150 ${
-									isOpen ? "rotate-180" : ""
-								}`}
-							/>
-						</button>
-					</div>
-				</div>
-
-				{isOpen && (
-					<>
-						{/* Dedicated Map Controls & Readout Strip (zero overlap with canvas) */}
+						</>
+					)
+				}
+			>
 				<div className="shrink-0 border-b border-slate-800/70 bg-slate-900/35 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none">
 					<div className="flex flex-wrap items-center gap-1.5">
 						<div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950/90 overflow-hidden">
@@ -1182,7 +1059,6 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 						</button>
 					</div>
 
-					{/* Live Scrub & Slice Prompt Readout */}
 					<div
 						ref={hudRef}
 						data-active="false"
@@ -1192,7 +1068,6 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					</div>
 				</div>
 
-				{/* Canvas Body */}
 				<div
 					ref={containerRef}
 					onPointerDown={handlePointerDown}
@@ -1204,16 +1079,11 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					onDoubleClick={handleDoubleClick}
 					className="relative flex-1 min-h-0 cursor-crosshair bg-slate-950/50 select-none touch-none"
 				>
-					<canvas
-						ref={baseCanvasRef}
-						className="absolute inset-0 h-full w-full block"
-					/>
+					<canvas ref={baseCanvasRef} className="absolute inset-0 h-full w-full block" />
 					<canvas
 						ref={overlayCanvasRef}
 						className="absolute inset-0 h-full w-full block pointer-events-none"
 					/>
-
-					{/* Empty / Loading Overlay */}
 					{(!queryResult || queryResult.rowCount === 0 || isLoading) && (
 						<div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40">
 							<span className="rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-xs font-mono text-slate-400">
@@ -1223,22 +1093,16 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					)}
 				</div>
 
-				{/* Dedicated Legend Footer (never overlaps canvas) */}
 				{queryResult && queryResult.rowCount > 0 && (
 					<div className="shrink-0 border-t border-slate-800/70 bg-slate-900/35 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none">
 						{activeColorOption ? (
 							<div className="flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-300">
-								<span className="text-slate-400">
-									{activeColorOption.label}:
-								</span>
+								<span className="text-slate-400">{activeColorOption.label}:</span>
 								<span>{scaleBounds.min.toFixed(1)}</span>
 								<div
 									className="h-1.5 w-20 rounded-full"
 									style={{
-										background: buildLegendGradient(
-											activeColorOption.scale,
-											colormap,
-										),
+										background: buildLegendGradient(activeColorOption.scale, colormap),
 									}}
 								/>
 								<span>
@@ -1266,9 +1130,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 						</div>
 					</div>
 				)}
-					</>
-				)}
-			</div>
+			</CollapsiblePanel>
 		);
 	},
 );
