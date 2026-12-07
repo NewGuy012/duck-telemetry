@@ -30,16 +30,17 @@
 
 | Cartridge | Dataset | DuckDB Showcase | Live SQL Controls |
 | :--- | :--- | :--- | :--- |
+| **Orbital Launch** (*LaunchControl*) *(Default)* | 20,400-row booster ascent & ASDS landing + `stage2_orbit` | `RANGE BETWEEN` windows · `ASOF LEFT JOIN` · `arg_max()` · `QUALIFY` | Max-Q Limit, Structural G, Heat Flux, RANGE Window |
 | **Motorsport** (*PitWall SQL*) | 10,000-pt closed-loop GP circuit (`lap_a` vs `lap_b`) | `ASOF JOIN` alignment · `LAG()` braking zones · rolling `AVG()` | Brake Threshold, Smoothing, Lat-G Limit, Speed Loss |
 | **Aerospace** (*FlightDeck*) | 30,000-row 6-phase flight log | `AVG() OVER` · `STDDEV() OVER` · `CASE` classification | G-Load Limit, EGT Limit, Turbulence σ, AoA Limit |
-| **EV Battery** (*ThermalLab*) | 50,000-row mountain drive cycle | `FLOOR` time bucketing · running `SUM() OVER` energy & regen | Downsample, Temp Alert, Pack Size, Power Limit |
+| **EV Battery** (*ThermalLab*) | 50,000-row mountain drive cycle | `FLOOR` time bucketing · running `SUM() OVER` · `regr_slope()` | Downsample, Temp Alert, Pack Size, Power Limit |
 
 ## Key Features
 
-- **Hardened In-Browser DuckDB Engine:** Executes analytical SQL inside a Blob Web Worker via version-pinned jsDelivr Wasm bundles (`duckdb-base.wasm`), with fail-closed `enable_external_access = false`, extension lockdown, 15s query timeout/reset, prototype-safe result maps, single-pass read-only SQL & `EXPLAIN` validation (blocking multi-statements, nested `EXPLAIN`, `EXPLAIN ANALYZE`, dollar-quoted/nested-comment smuggling), and version-pinned CSP/COOP/CORP/HSTS headers in [`public/_headers`](public/_headers).
-- **Zero-Dependency HiDPI Canvas 2D Charts & Icons:** Synchronized dual-layer `<canvas>` Spatial View and multi-channel Stacked Traces using pixel-column min/max envelope decimation, unsorted custom-SQL fallback, click-to-slice map pins, box-zoom/pan, real-time playback transport (`Space` to play/pause, `0.5×–25×`, loop, keyboard scrubber), and lightweight inline SVG icons.
-- **Engineer's Analysis, Alerts & Glass Cockpit:** Slice-aware KPI summary strip, actionable domain POIs, categorized Alert inspection modal with one-click map/trace focus, syntax-highlighted SQL, live timing, editable read-only Custom SQL (`Cmd/Ctrl+Enter`), and `EXPLAIN` plans.
-- **Customizable Workbench:** Collapsible panels, Dark/Light themes, Compact/Default/Large typography scaling, and 5 scientific spatial colormaps persisted in `localStorage`.
+- **Hardened In-Browser DuckDB Engine:** Executes analytical SQL inside a Blob Web Worker via version-pinned jsDelivr Wasm bundles (`duckdb-base.wasm`), with fail-closed `enable_external_access = false`, extension lockdown, 15s query timeout/reset, 250k-row memory guard, 32 KiB SQL length cap, safe Arrow `DECIMAL`/`BigInt` decoding, prototype-safe result maps, single-pass read-only SQL/`EXPLAIN`/`SUMMARIZE` validation, and version-pinned CSP/COOP/CORP/HSTS headers in [`public/_headers`](public/_headers).
+- **Zero-Dependency SpaceX Mission Control Canvas 2D UI:** Synchronized dual-layer `<canvas>` Spatial View with **`Trajectory` | `Envelope` | `Split`** phase-space projections (Flight Envelope, G–G Friction Circle, V–n Envelope, I–V Voltage Sag) and 60-sample playback comet tail, Stacked Traces with categorical phase/regime bands and live slider threshold guides, and an embedded 60fps Mission Telemetry HUD (`T+` clock, phase pill, live gauges, `NOMINAL`/alert beacon).
+- **Dual-Target SQL Workbench, Engineer's Analysis & Alerts:** Slice-aware KPIs, POIs, categorized Alert inspection modal, plus a 5-tab DuckDB Workbench (`Live SQL`, paginated `Results`, `SUMMARIZE`, `Schema`, `EXPLAIN`) with per-cartridge SQL Cookbook Presets and auto-plotting of newly computed custom SQL numeric columns.
+- **Customizable Workbench:** Collapsible panels, SpaceX Obsidian Dark & Cleanroom Light themes, Compact/Default/Large typography scaling, and 6 scientific spatial colormaps persisted in `localStorage`.
 
 ## Quick Start
 

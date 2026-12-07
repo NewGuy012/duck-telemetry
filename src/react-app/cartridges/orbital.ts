@@ -29,9 +29,9 @@ const ORBITAL_CONTROLS: ControlDef[] = [
 		id: "maxQLimitKpa",
 		label: "Max-Q Limit",
 		min: 22,
-		max: 44,
-		step: 1,
-		defaultValue: 32,
+		max: 52,
+		step: 2,
+		defaultValue: 34,
 		unit: "kPa",
 	},
 	{
@@ -227,7 +227,7 @@ export const orbitalCartridge: DomainConfig = {
 		gauges: [
 			{ column: "altitude_km", label: "ALT", unit: "km", min: 0, max: 145, decimals: 1, color: "#38bdf8" },
 			{ column: "velocity_mps", label: "VEL", unit: "m/s", min: 0, max: 2300, decimals: 0, color: "#f8fafc" },
-			{ column: "dynamic_pressure_kpa", label: "MAX-Q", unit: "kPa", min: 0, max: 45, decimals: 1, color: "#f59e0b" },
+			{ column: "dynamic_pressure_kpa", label: "MAX-Q", unit: "kPa", min: 0, max: 56, decimals: 1, color: "#f59e0b" },
 			{ column: "propellant_pct", label: "PROP", unit: "%", min: 0, max: 100, decimals: 1, color: "#34d399" },
 		],
 	},
@@ -291,7 +291,7 @@ export const orbitalCartridge: DomainConfig = {
 			defaultVisible: true,
 			areaFill: true,
 			yMin: 0,
-			yMax: 46,
+			yMax: 56,
 			flagColumn: "is_envelope_alert",
 			flagColor: "#ef4444",
 			threshold: { paramId: "maxQLimitKpa", color: "#f59e0b" },
@@ -420,14 +420,14 @@ kinematics AS (
 		CASE
 			WHEN t < 152.0 THEN 66.0 * POWER(t / 152.0, 2.35)
 			WHEN t < 388.0 THEN 66.0 + 432.0 * ((t - 152.0) / 236.0)
-			WHEN t < 414.0 THEN 498.0 + 47.6 * ((t - 388.0) / 26.0) - 9.0 * POWER((t - 388.0) / 26.0, 2)
-			WHEN t < 482.0 THEN 536.6 + 77.5 * ((t - 414.0) / 68.0) - 34.5 * POWER((t - 414.0) / 68.0, 2)
-			ELSE 579.6 + 3.5 * ((t - 482.0) / 28.0) - 1.75 * POWER((t - 482.0) / 28.0, 2)
+			WHEN t < 414.0 THEN 498.0 + 47.6 * ((t - 388.0) / 26.0) - 18.0 * POWER((t - 388.0) / 26.0, 2)
+			WHEN t < 482.0 THEN 527.6 + 24.0 * (1.0 - POWER(1.0 - (t - 414.0) / 68.0, 2.2))
+			ELSE 551.6 + 1.8 * (1.0 - POWER(1.0 - (t - 482.0) / 28.0, 2.0))
 		END AS downrange_km,
 		CASE
-			WHEN t < 152.0 THEN 69.0 * POWER(t / 152.0, 2.15)
+			WHEN t < 152.0 THEN 69.0 * POWER(t / 152.0, 2.28)
 			WHEN t < 388.0 THEN 142.0 - 0.00506944 * POWER(t - 272.0, 2)
-			WHEN t < 482.0 THEN 4.2 + 69.6 * POWER(1.0 - (t - 388.0) / 94.0, 1.38)
+			WHEN t < 482.0 THEN 4.2 + 69.6 * POWER(1.0 - (t - 388.0) / 94.0, 2.55)
 			ELSE 4.2 * POWER(1.0 - (t - 482.0) / 28.0, 2.0)
 		END AS altitude_km,
 		CASE
@@ -534,7 +534,7 @@ WHERE i % 5 != 0;
 			ELSE 'Landing Burn'
 		END AS flight_phase
 	FROM booster_telemetry b
-	LEFT ASOF JOIN stage2_orbit s2
+	ASOF LEFT JOIN stage2_orbit s2
 		ON b.mission_time_s >= s2.mission_time_s
 	WINDOW w AS (
 		ORDER BY b.mission_time_s

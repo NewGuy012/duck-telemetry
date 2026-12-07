@@ -80,7 +80,7 @@ describe("Cartridges & SQL Generation", () => {
 		const orb = getCartridgeById("orbital");
 		const orbSql = orb.buildQuery({ maxQLimitKpa: 35, axialGLimit: 4.1, heatFluxLimit: 360, smoothSec: 4 });
 		expect(orbSql).toContain("RANGE BETWEEN 2 PRECEDING AND 2 FOLLOWING");
-		expect(orbSql).toContain("LEFT ASOF JOIN stage2_orbit");
+		expect(orbSql).toContain("ASOF LEFT JOIN stage2_orbit");
 		expect(orbSql).toContain("dynamic_pressure_kpa >= 35");
 
 		const ms = getCartridgeById("motorsport");
