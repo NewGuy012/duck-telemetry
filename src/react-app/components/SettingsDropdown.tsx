@@ -78,7 +78,7 @@ export function SettingsDropdown({
 							disabled={isDefaultSettings}
 							onClick={() => onChangeSettings(DEFAULT_WORKBENCH_SETTINGS)}
 							className={`inline-flex items-center gap-1 rounded-xs border px-2 py-0.5 text-[10px] font-mono uppercase transition-colors ${
-								isDefaultSettings ? "border-slate-800/60 bg-slate-950/40 text-slate-600 cursor-not-allowed" : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 cursor-pointer"
+								isDefaultSettings ? "border-slate-800 bg-slate-950 text-slate-600 cursor-not-allowed" : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 cursor-pointer"
 							}`}
 						>
 							<RotateCcw className="h-3 w-3" />
@@ -86,7 +86,7 @@ export function SettingsDropdown({
 						</button>
 					</div>
 
-					<div className="p-3.5 flex flex-col gap-3.5 max-h-[calc(100vh-5rem)] overflow-y-auto">
+					<div className="bg-slate-900 p-3.5 flex flex-col gap-3.5 max-h-[calc(100vh-5rem)] overflow-y-auto">
 						<div className="flex flex-col gap-1.5">
 							<span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-slate-400">
 								{settings.theme === "dark" ? <Moon className="h-3 w-3" /> : <Sun className="h-3 w-3 text-amber-500" />}

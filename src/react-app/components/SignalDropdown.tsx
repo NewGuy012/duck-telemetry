@@ -23,6 +23,7 @@ export function SignalDropdown({
 	onSelectAll,
 }: SignalDropdownProps) {
 	const [isOpen, setIsOpen] = useState(false);
+	const [menuAlign, setMenuAlign] = useState<"left" | "right">("left");
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const selectedSet = new Set(selectedColumns);
 	const close = useCallback(() => setIsOpen(false), []);
@@ -30,11 +31,22 @@ export function SignalDropdown({
 
 	const visibleCount = traces.filter((t) => selectedSet.has(t.column)).length;
 
+	const handleToggle = () => {
+		if (!isOpen && rootRef.current && typeof window !== "undefined") {
+			const rect = rootRef.current.getBoundingClientRect();
+			const menuWidth = 288;
+			const overflowsRight = rect.left + menuWidth > window.innerWidth - 12;
+			const fitsRightAligned = rect.right - menuWidth >= 12;
+			setMenuAlign(overflowsRight && fitsRightAligned ? "right" : "left");
+		}
+		setIsOpen((o) => !o);
+	};
+
 	return (
 		<div ref={rootRef} className="relative">
 			<button
 				type="button"
-				onClick={() => setIsOpen((o) => !o)}
+				onClick={handleToggle}
 				aria-haspopup="menu"
 				aria-expanded={isOpen}
 				className="inline-flex items-center gap-1.5 rounded-xs border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-[11px] font-mono uppercase tracking-wider text-slate-200 hover:border-slate-600 hover:text-slate-50 transition-colors cursor-pointer"
@@ -51,7 +63,7 @@ export function SignalDropdown({
 				<div
 					role="menu"
 					aria-label="Select telemetry signals"
-					className="absolute right-0 mt-1 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xs border border-slate-700 bg-slate-950 shadow-2xl z-40 overflow-hidden"
+					className={`absolute ${menuAlign === "right" ? "right-0" : "left-0"} mt-1 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xs border border-slate-700 bg-slate-950 shadow-2xl z-40 overflow-hidden`}
 				>
 					<div className="border-b border-slate-800 px-3 py-1.5 flex items-center justify-between gap-2 bg-slate-900">
 						<span className="text-[10px] font-mono uppercase tracking-[0.14em] text-slate-400">Channels</span>

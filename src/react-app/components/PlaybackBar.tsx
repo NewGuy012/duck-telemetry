@@ -236,43 +236,8 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 					</div>
 				)}
 
-				<div className="px-3 py-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-					<div className="flex items-center gap-1 shrink-0">
-						<button
-							type="button"
-							disabled={isUnavailable}
-							onClick={onTogglePlay}
-							title={isPlaying ? "Pause playback (Space)" : "Replay telemetry (Space)"}
-							aria-label={isPlaying ? "Pause playback" : "Play telemetry"}
-							style={!isUnavailable ? { borderColor: `${accentColor}66`, backgroundColor: isPlaying ? `${accentColor}26` : `${accentColor}14`, color: accentColor } : undefined}
-							className="inline-flex items-center gap-1.5 rounded-xs border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-mono font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-						>
-							{isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-							<span>{isPlaying ? "Pause" : "Play"}</span>
-						</button>
-
-						<button type="button" disabled={isUnavailable} onClick={onRestart} aria-label="Restart playback" className="rounded-xs border border-slate-800 bg-slate-950 p-1 text-slate-300 hover:border-slate-700 hover:text-slate-100 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">
-							<SkipBack className="h-3.5 w-3.5" />
-						</button>
-
-						<button type="button" disabled={isUnavailable || (!isPlaying && !hasActiveCursor)} onClick={onStop} aria-label="Stop playback" className="rounded-xs border border-slate-800 bg-slate-950 p-1 text-slate-300 hover:border-slate-700 hover:text-slate-100 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
-							<Square className="h-3.5 w-3.5" />
-						</button>
-
-						<button
-							type="button"
-							disabled={isUnavailable}
-							aria-pressed={loop}
-							onClick={onToggleLoop}
-							aria-label="Toggle playback loop"
-							style={loop && !isUnavailable ? { borderColor: `${accentColor}66`, backgroundColor: `${accentColor}18`, color: accentColor } : undefined}
-							className="rounded-xs border border-slate-800 bg-slate-950 p-1 text-slate-400 hover:border-slate-700 hover:text-slate-100 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-						>
-							<Repeat className="h-3.5 w-3.5" />
-						</button>
-					</div>
-
-					<div className="flex-1 min-w-[160px] flex items-center gap-2">
+				<div className="flex flex-col">
+					<div className="px-3 pt-2 pb-1 flex items-center gap-2.5">
 						<div className="shrink-0 flex items-center gap-1 text-[11px] font-mono tabular-nums">
 							<span ref={clockRef} className="text-slate-50 font-semibold">
 								{formatPlaybackClock(0, clockPrefix)}
@@ -297,12 +262,12 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 							onPointerUp={handlePointerUp}
 							onPointerCancel={handlePointerUp}
 							onKeyDown={handleSliderKeyDown}
-							className={`relative flex-1 h-5 flex items-center touch-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${isUnavailable ? "opacity-45 cursor-not-allowed" : "cursor-pointer"}`}
+							className={`relative flex-1 min-w-[80px] h-5 flex items-center touch-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${isUnavailable ? "opacity-45 cursor-not-allowed" : "cursor-pointer"}`}
 						>
-							<div className="relative w-full h-1 bg-slate-800 overflow-hidden">
+							<div className="relative w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
 								<div ref={fillRef} style={{ backgroundColor: accentColor }} className="absolute inset-y-0 left-0 w-0" />
 							</div>
-							<div ref={thumbRef} style={{ backgroundColor: accentColor }} className="absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2 h-3 w-1.5 ring-1 ring-slate-950 pointer-events-none" />
+							<div ref={thumbRef} style={{ backgroundColor: accentColor }} className="absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-full ring-2 ring-slate-950 pointer-events-none" />
 						</div>
 
 						<span ref={axisRef} className="hidden sm:inline-flex shrink-0 min-w-[4.75rem] justify-end rounded-xs border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300">
@@ -316,20 +281,75 @@ export const PlaybackBar = forwardRef<PlaybackBarHandle, PlaybackBarProps>(
 						)}
 					</div>
 
-					<label className="ml-auto flex items-center gap-1.5 shrink-0 text-[10px] font-mono uppercase tracking-wider text-slate-500">
-						<span className="hidden sm:inline">Speed</span>
-						<select
-							disabled={isUnavailable}
-							value={speed}
-							onChange={(e) => onChangeSpeed(Number(e.target.value) as PlaybackSpeed)}
-							aria-label="Playback speed"
-							className="rounded-xs border border-slate-700/80 bg-slate-950 px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-100 focus:border-sky-400/60 focus:outline-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-						>
-							{PLAYBACK_SPEEDS.map((s) => (
-								<option key={s} value={s}>{s}×</option>
-							))}
-						</select>
-					</label>
+					<div className="px-3 pb-2 pt-0.5 flex flex-wrap items-center justify-between gap-2">
+						<div className="flex items-center gap-1.5 shrink-0">
+							<button
+								type="button"
+								disabled={isUnavailable}
+								onClick={onRestart}
+								title="Restart from beginning"
+								aria-label="Restart playback"
+								className="h-7 inline-flex items-center justify-center rounded-xs border border-slate-800 bg-slate-950 px-2 text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+							>
+								<SkipBack className="h-3.5 w-3.5" />
+							</button>
+
+							<button
+								type="button"
+								disabled={isUnavailable}
+								onClick={onTogglePlay}
+								title={isPlaying ? "Pause playback (Space)" : "Play telemetry (Space)"}
+								aria-label={isPlaying ? "Pause playback" : "Play telemetry"}
+								style={!isUnavailable ? { borderColor: `${accentColor}66`, backgroundColor: isPlaying ? `${accentColor}26` : `${accentColor}14`, color: accentColor } : undefined}
+								className="h-7 inline-flex items-center gap-1.5 rounded-xs border border-slate-800 bg-slate-950 px-3 text-[11px] font-mono font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+							>
+								{isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+								<span>{isPlaying ? "Pause" : "Play"}</span>
+							</button>
+
+							<button
+								type="button"
+								disabled={isUnavailable || (!isPlaying && !hasActiveCursor)}
+								onClick={onStop}
+								title="Stop playback and clear cursor"
+								aria-label="Stop playback"
+								className="h-7 inline-flex items-center justify-center rounded-xs border border-slate-800 bg-slate-950 px-2 text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+							>
+								<Square className="h-3.5 w-3.5" />
+							</button>
+						</div>
+
+						<div className="flex items-center gap-2 shrink-0">
+							<button
+								type="button"
+								disabled={isUnavailable}
+								aria-pressed={loop}
+								onClick={onToggleLoop}
+								title={loop ? "Disable loop playback" : "Loop playback"}
+								aria-label="Toggle playback loop"
+								style={loop && !isUnavailable ? { borderColor: `${accentColor}66`, backgroundColor: `${accentColor}18`, color: accentColor } : undefined}
+								className="h-7 inline-flex items-center gap-1.5 rounded-xs border border-slate-800 bg-slate-950 px-2 text-[10px] font-mono uppercase tracking-wider text-slate-400 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+							>
+								<Repeat className="h-3 w-3" />
+								<span>Loop</span>
+							</button>
+
+							<label className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+								<span>Speed</span>
+								<select
+									disabled={isUnavailable}
+									value={speed}
+									onChange={(e) => onChangeSpeed(Number(e.target.value) as PlaybackSpeed)}
+									aria-label="Playback speed"
+									className="h-7 rounded-xs border border-slate-700/80 bg-slate-950 px-1.5 text-[11px] font-mono tabular-nums text-slate-100 focus:border-sky-400/60 focus:outline-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+								>
+									{PLAYBACK_SPEEDS.map((s) => (
+										<option key={s} value={s}>{s}×</option>
+									))}
+								</select>
+							</label>
+						</div>
+					</div>
 				</div>
 			</section>
 		);

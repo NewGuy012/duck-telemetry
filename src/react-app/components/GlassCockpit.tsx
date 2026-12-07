@@ -279,7 +279,7 @@ export function GlassCockpit({
 				</>
 			}
 			actions={
-				<div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
+				<div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums">
 					<span
 						className="hidden xl:inline-flex items-center rounded-xs border px-1.5 py-0.5 truncate"
 						style={{ borderColor: `${accentColor}40`, backgroundColor: `${accentColor}12`, color: accentColor }}

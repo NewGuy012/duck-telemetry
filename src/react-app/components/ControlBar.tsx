@@ -48,7 +48,7 @@ export function ControlBar({
 			style={{ "--slider-accent": accentColor } as CSSProperties}
 			headerExtra={
 				!isOpen && (
-					<div className="hidden xl:flex items-center gap-1.5 ml-1">
+					<div className="hidden xl:flex items-center flex-wrap gap-1.5">
 						{controls.map((ctrl) => {
 							const val = values[ctrl.id] ?? ctrl.defaultValue;
 							return (

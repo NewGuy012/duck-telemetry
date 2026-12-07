@@ -37,17 +37,17 @@ export function WorkbenchHeader({
 
 	return (
 		<header className="sticky top-0 z-30 shrink-0 border-b border-slate-800 bg-slate-950/95 backdrop-blur-md select-none">
-			<div className="max-w-[1920px] mx-auto px-3 sm:px-4 min-h-11 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
-				<div className="flex items-center gap-2.5 min-w-0">
+			<div className="max-w-[1920px] mx-auto px-3 sm:px-4 min-h-11 py-1.5 grid grid-cols-[1fr_auto] md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5">
+				<div className="flex items-center gap-2.5 min-w-0 justify-self-start">
 					<img src="/logo.svg" alt="Duck Telemetry logo" className="h-6 w-6 shrink-0 rounded-xs ring-1 ring-slate-800" />
 					<div className="flex flex-col min-w-0">
-						<div className="flex items-center gap-2">
-							<span className="text-xs sm:text-sm font-semibold uppercase tracking-[0.16em] text-slate-50">
+						<div className="flex items-center gap-2 min-w-0">
+							<span className="text-xs sm:text-sm font-semibold uppercase tracking-[0.16em] text-slate-50 whitespace-nowrap">
 								Duck Telemetry
 							</span>
 							{activeDomain && (
 								<span
-									className="hidden sm:inline-flex items-center rounded-xs px-1.5 py-0.25 text-[10px] font-mono uppercase tracking-wider font-medium"
+									className="hidden sm:inline-flex md:hidden lg:inline-flex items-center rounded-xs px-1.5 py-0.25 text-[10px] font-mono uppercase tracking-wider font-medium shrink-0"
 									style={{
 										backgroundColor: `${activeDomain.accentColor}16`,
 										color: activeDomain.accentColor,
@@ -58,24 +58,24 @@ export function WorkbenchHeader({
 								</span>
 							)}
 						</div>
-						<span className="hidden xl:block text-[9px] font-mono uppercase tracking-[0.14em] text-slate-500">
+						<span className="hidden xl:block text-[9px] font-mono uppercase tracking-[0.14em] text-slate-500 truncate">
 							Mission Control · In-Browser DuckDB-Wasm Workbench
 						</span>
 					</div>
 				</div>
 
-				<div className="flex items-center gap-2 order-3 sm:order-2 w-full sm:w-auto justify-center">
+				<div className="col-span-2 md:col-span-1 order-3 md:order-2 flex items-center justify-center gap-2 justify-self-center w-full md:w-auto min-w-0">
 					<span className="text-[10px] font-mono uppercase tracking-[0.12em] text-slate-400 shrink-0 whitespace-nowrap">
 						Select Domain:
 					</span>
-					<div ref={menuRef} className="relative flex-1 sm:flex-initial min-w-0 sm:w-auto">
+					<div ref={menuRef} className="relative min-w-0">
 						<button
 							type="button"
 							onClick={() => setIsMenuOpen((o) => !o)}
 							aria-haspopup="menu"
 							aria-expanded={isMenuOpen}
 							aria-label={`Telemetry dataset: ${activeDomain?.name ?? "Select dataset"}`}
-							className="w-full sm:w-auto min-w-[11rem] inline-flex items-center justify-between gap-2.5 rounded-xs border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-100 hover:border-slate-700 hover:bg-slate-800/80 transition-colors cursor-pointer"
+							className="min-w-[11rem] inline-flex items-center justify-between gap-2.5 rounded-xs border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-100 hover:border-slate-700 hover:bg-slate-800/80 transition-colors cursor-pointer"
 						>
 							<span className="inline-flex items-center gap-2 min-w-0">
 								{activeDomain && <span className="h-2 w-2 rounded-xs shrink-0" style={{ backgroundColor: activeDomain.accentColor }} />}
@@ -88,7 +88,7 @@ export function WorkbenchHeader({
 							<div
 								role="menu"
 								aria-label="Telemetry dataset"
-								className="absolute left-0 sm:left-1/2 sm:-translate-x-1/2 mt-1 w-full sm:w-68 max-w-[calc(100vw-1.5rem)] rounded-xs border border-slate-700 bg-slate-950 shadow-2xl z-40 overflow-hidden"
+								className="absolute right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 mt-1 w-68 max-w-[calc(100vw-1.5rem)] rounded-xs border border-slate-700 bg-slate-950 shadow-2xl z-40 overflow-hidden"
 							>
 								<div className="border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] text-slate-400">
 									Telemetry Dataset
@@ -129,7 +129,7 @@ export function WorkbenchHeader({
 					</div>
 				</div>
 
-				<div className="order-2 sm:order-3 flex items-center gap-1.5">
+				<div className="order-2 md:order-3 flex items-center gap-1.5 justify-self-end shrink-0">
 					<button
 						type="button"
 						onClick={onOpenInfo}

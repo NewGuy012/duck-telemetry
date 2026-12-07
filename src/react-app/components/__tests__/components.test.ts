@@ -38,6 +38,7 @@ describe("UI Components & Canvas Helpers", () => {
 		);
 		expect(headerHtml).toContain("Select Domain:");
 		expect(headerHtml).toContain("Orbital Launch");
+		expect(headerHtml).toContain("md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]");
 
 		const settingsHtml = renderToStaticMarkup(
 			createElement(SettingsDropdown, { settings: DEFAULT_WORKBENCH_SETTINGS, onChangeSettings: noop, defaultOpen: true }),
@@ -45,6 +46,8 @@ describe("UI Components & Canvas Helpers", () => {
 		expect(settingsHtml).toContain("Obsidian");
 		expect(settingsHtml).toContain("Cleanroom");
 		expect(settingsHtml).toContain("Spatial Colormap");
+		expect(settingsHtml).not.toContain("bg-slate-900/95");
+		expect(settingsHtml).not.toContain("backdrop-blur");
 
 		const modalHtml = renderToStaticMarkup(
 			createElement(WorkbenchModal, {
@@ -78,10 +81,15 @@ describe("UI Components & Canvas Helpers", () => {
 				isOpen: true,
 				onToggleOpen: noop,
 				toggleLabel: "time series",
+				actions: createElement("span", null, "4/6"),
 			}),
 		);
 		expect(panelHtml).toContain("Telemetry Channels");
 		expect(panelHtml).not.toMatch(/<h2[^>]*class="[^"]*truncate/);
+		expect(panelHtml).not.toContain(">Hide<");
+		expect(panelHtml).not.toContain(">Show<");
+		expect(panelHtml).toContain("self-start");
+		expect(panelHtml).toContain("justify-start");
 
 		const collapsedCtrl = renderToStaticMarkup(
 			createElement(ControlBar, {
@@ -95,8 +103,9 @@ describe("UI Components & Canvas Helpers", () => {
 				onReset: noop,
 			}),
 		);
-		expect(collapsedCtrl).toContain("flex-nowrap items-center justify-between");
+		expect(collapsedCtrl).toContain("flex-nowrap items-start justify-between");
 		expect(collapsedCtrl).toContain("hidden xl:flex items-center");
+		expect(collapsedCtrl).not.toContain(">Show<");
 
 		const playbackEl = createElement(PlaybackBar, {
 			timeline: { startIdx: 0, endIdx: 4, timesSec: new Float64Array([0, 10, 20, 30, 45]), totalDurationSec: 45 },
@@ -128,7 +137,10 @@ describe("UI Components & Canvas Helpers", () => {
 		expect(playbackHtml).toContain("STANDBY");
 		expect(playbackHtml).toContain("NOMINAL");
 		expect(playbackHtml).toContain("ALT");
+		expect(playbackHtml).toContain("Loop");
 		expect(playbackHtml).toContain("100×");
+		expect(playbackHtml.indexOf("Restart playback")).toBeLessThan(playbackHtml.indexOf("Play telemetry"));
+		expect(playbackHtml.indexOf("Play telemetry")).toBeLessThan(playbackHtml.indexOf("Stop playback"));
 
 		const tracesHtml = renderToStaticMarkup(
 			createElement(StackedTraces, {
