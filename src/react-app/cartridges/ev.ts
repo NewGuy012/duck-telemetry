@@ -32,6 +32,8 @@ export const evCartridge: DomainConfig = {
 	],
 	spatial: {
 		title: "Mountain Drive Route (km)",
+		description:
+			"Mountain loop route colored by elevation, cell temperature, or pack power. Red markers indicate thermal alert hotspots.",
 		xColumn: "x",
 		yColumn: "y",
 		defaultColorColumn: "elevation_m",
@@ -58,6 +60,18 @@ export const evCartridge: DomainConfig = {
 				unit: "kW",
 				scale: "diverging",
 			},
+			{
+				column: "soc_pct",
+				label: "State of Charge",
+				unit: "%",
+				scale: "sequential",
+			},
+			{
+				column: "efficiency_wh_km",
+				label: "Energy Rate",
+				unit: "Wh/km",
+				scale: "diverging",
+			},
 		],
 	},
 	traces: [
@@ -66,6 +80,7 @@ export const evCartridge: DomainConfig = {
 			label: "Vehicle Speed",
 			unit: "km/h",
 			color: "#38bdf8",
+			defaultVisible: true,
 			areaFill: true,
 			yMin: 0,
 			yMax: 140,
@@ -75,6 +90,7 @@ export const evCartridge: DomainConfig = {
 			label: "Pack Power (+Discharge / -Regen)",
 			unit: "kW",
 			color: "#34d399",
+			defaultVisible: true,
 			areaFill: true,
 			zeroLine: true,
 		},
@@ -83,6 +99,7 @@ export const evCartridge: DomainConfig = {
 			label: "Peak Cell Temp",
 			unit: "°C",
 			color: "#f59e0b",
+			defaultVisible: true,
 			yMin: 24,
 			yMax: 50,
 			flagColumn: "is_thermal_alert",
@@ -93,7 +110,59 @@ export const evCartridge: DomainConfig = {
 			label: "Cumulative Net Energy",
 			unit: "kWh",
 			color: "#cbd5e1",
+			defaultVisible: true,
 			areaFill: true,
+		},
+		{
+			column: "soc_pct",
+			label: "State of Charge (SoC)",
+			unit: "%",
+			color: "#22d3ee",
+			defaultVisible: false,
+			areaFill: true,
+			yMin: 0,
+			yMax: 100,
+		},
+		{
+			column: "voltage_v",
+			label: "Pack Voltage",
+			unit: "V",
+			color: "#a78bfa",
+			defaultVisible: false,
+			yMin: 360,
+			yMax: 430,
+		},
+		{
+			column: "current_a",
+			label: "Pack Current",
+			unit: "A",
+			color: "#fb923c",
+			defaultVisible: false,
+			zeroLine: true,
+		},
+		{
+			column: "elevation_m",
+			label: "Route Elevation",
+			unit: "m",
+			color: "#94a3b8",
+			defaultVisible: false,
+			areaFill: true,
+		},
+		{
+			column: "regen_kwh",
+			label: "Cumulative Regen",
+			unit: "kWh",
+			color: "#4ade80",
+			defaultVisible: false,
+			areaFill: true,
+		},
+		{
+			column: "efficiency_wh_km",
+			label: "Energy Rate",
+			unit: "Wh/km",
+			color: "#f472b6",
+			defaultVisible: false,
+			zeroLine: true,
 		},
 	],
 	initSql: `
@@ -166,6 +235,8 @@ FROM electrical;
 		AVG(y) AS y,
 		AVG(speed_kph) AS speed_kph,
 		AVG(elevation_m) AS elevation_m,
+		AVG(voltage_v) AS voltage_v,
+		AVG(current_a) AS current_a,
 		MAX(cell_temp_c) AS cell_temp_c,
 		AVG(voltage_v * current_a) / 1000.0 AS power_kw
 	FROM ev_drive_log
@@ -177,6 +248,8 @@ SELECT
 	ROUND(y, 3) AS y,
 	ROUND(speed_kph, 1) AS speed_kph,
 	ROUND(elevation_m, 1) AS elevation_m,
+	ROUND(voltage_v, 2) AS voltage_v,
+	ROUND(current_a, 1) AS current_a,
 	ROUND(cell_temp_c, 2) AS cell_temp_c,
 	ROUND(power_kw, 2) AS power_kw,
 	ROUND(
@@ -184,9 +257,14 @@ SELECT
 		3
 	) AS net_energy_kwh,
 	ROUND(
+		GREATEST(5.0, 92.0 - (SUM(power_kw * ${bucketSeconds}.0 / 3600.0) OVER (ORDER BY bucket_s) / 75.0) * 100.0),
+		2
+	) AS soc_pct,
+	ROUND(
 		SUM(CASE WHEN power_kw < 0 THEN -power_kw * ${bucketSeconds}.0 / 3600.0 ELSE 0.0 END) OVER (ORDER BY bucket_s),
 		3
 	) AS regen_kwh,
+	ROUND((power_kw * 1000.0) / GREATEST(10.0, speed_kph), 1) AS efficiency_wh_km,
 	CASE WHEN cell_temp_c >= ${tempAlertC} THEN 1 ELSE 0 END AS is_thermal_alert
 FROM bucketed
 ORDER BY bucket_s;`;

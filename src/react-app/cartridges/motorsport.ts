@@ -33,6 +33,8 @@ export const motorsportCartridge: DomainConfig = {
 	],
 	spatial: {
 		title: "Circuit Projection (Lap B vs Lap A)",
+		description:
+			"Closed-loop 5 km track geometry colored by selected metric. Red markers highlight heavy braking zones; white dot marks start/finish.",
 		xColumn: "x",
 		yColumn: "y",
 		defaultColorColumn: "delta_t",
@@ -59,6 +61,18 @@ export const motorsportCartridge: DomainConfig = {
 				unit: "%",
 				scale: "sequential",
 			},
+			{
+				column: "lat_g",
+				label: "Lateral G",
+				unit: "G",
+				scale: "diverging",
+			},
+			{
+				column: "speed_delta_kph",
+				label: "Speed Delta",
+				unit: "km/h",
+				scale: "diverging",
+			},
 		],
 	},
 	traces: [
@@ -67,6 +81,7 @@ export const motorsportCartridge: DomainConfig = {
 			label: "Speed",
 			unit: "km/h",
 			color: "#22d3ee",
+			defaultVisible: true,
 			areaFill: true,
 			yMin: 60,
 			yMax: 340,
@@ -76,6 +91,7 @@ export const motorsportCartridge: DomainConfig = {
 			label: "Throttle",
 			unit: "%",
 			color: "#34d399",
+			defaultVisible: true,
 			areaFill: true,
 			yMin: 0,
 			yMax: 105,
@@ -85,6 +101,7 @@ export const motorsportCartridge: DomainConfig = {
 			label: "Brake",
 			unit: "%",
 			color: "#f43f5e",
+			defaultVisible: true,
 			areaFill: true,
 			yMin: 0,
 			yMax: 105,
@@ -96,7 +113,52 @@ export const motorsportCartridge: DomainConfig = {
 			label: "Delta Time (B - A)",
 			unit: "s",
 			color: "#cbd5e1",
+			defaultVisible: true,
 			zeroLine: true,
+		},
+		{
+			column: "speed_delta_kph",
+			label: "Speed Delta (B - A)",
+			unit: "km/h",
+			color: "#38bdf8",
+			defaultVisible: false,
+			zeroLine: true,
+		},
+		{
+			column: "lat_g",
+			label: "Lateral G",
+			unit: "G",
+			color: "#a78bfa",
+			defaultVisible: false,
+			zeroLine: true,
+		},
+		{
+			column: "long_g",
+			label: "Longitudinal G",
+			unit: "G",
+			color: "#fb923c",
+			defaultVisible: false,
+			zeroLine: true,
+			flagColumn: "is_braking_zone",
+			flagColor: "#f43f5e",
+		},
+		{
+			column: "gear",
+			label: "Gear",
+			unit: "#",
+			color: "#facc15",
+			defaultVisible: false,
+			yMin: 1,
+			yMax: 8,
+		},
+		{
+			column: "rpm",
+			label: "Engine RPM",
+			unit: "rpm",
+			color: "#f472b6",
+			defaultVisible: false,
+			yMin: 8000,
+			yMax: 13500,
 		},
 	],
 	initSql: `
@@ -143,18 +205,19 @@ derivs AS (
 curv AS (
 	SELECT
 		i, distance_m, x, y,
+		COALESCE((dx * ddy - dy * ddx) / NULLIF(POWER(dx * dx + dy * dy, 1.5), 0), 0.0) AS signed_kappa,
 		COALESCE(ABS(dx * ddy - dy * ddx) / NULLIF(POWER(dx * dx + dy * dy, 1.5), 0), 0.0) AS kappa
 	FROM derivs
 ),
 speed_raw AS (
 	SELECT
-		i, distance_m, x, y,
+		i, distance_m, x, y, signed_kappa,
 		ROUND(320.0 - 235.0 * POWER(LEAST(1.0, kappa / 0.0026), 0.78) + SIN(i * 0.13) * 0.9, 2) AS speed_kph
 	FROM curv
 ),
 pedals AS (
 	SELECT
-		distance_m, x, y, speed_kph,
+		distance_m, x, y, signed_kappa, speed_kph,
 		COALESCE(LEAD(speed_kph, 80) OVER (ORDER BY distance_m) - speed_kph, 0.0) AS fwd_dv,
 		distance_m - COALESCE(LAG(distance_m) OVER (ORDER BY distance_m), 0.0) AS ds
 	FROM speed_raw
@@ -163,6 +226,7 @@ SELECT
 	ROUND(distance_m, 3) AS distance_m,
 	ROUND(x, 2) AS x,
 	ROUND(y, 2) AS y,
+	signed_kappa,
 	speed_kph,
 	ROUND(100.0 * LEAST(1.0, GREATEST(0.0, CASE WHEN fwd_dv < -10.0 THEN 0.0 ELSE 0.96 - GREATEST(0.0, -fwd_dv) * 0.05 END)), 1) AS throttle,
 	ROUND(100.0 * LEAST(1.0, GREATEST(0.0, CASE WHEN fwd_dv < -10.0 THEN (-fwd_dv - 8.0) / 52.0 ELSE 0.0 END)), 1) AS brake,
@@ -175,6 +239,7 @@ WITH shifted AS (
 		ROUND(distance_m + 0.23, 3) AS distance_m,
 		x,
 		y,
+		signed_kappa,
 		ROUND(speed_kph + 7.5 * SIN(distance_m * 0.0022 - 0.5) + CASE WHEN brake > 35.0 THEN 6.5 ELSE 0.2 END, 2) AS speed_kph,
 		throttle,
 		ROUND(LEAST(100.0, GREATEST(0.0, COALESCE(LEAD(brake, 10) OVER (ORDER BY distance_m), brake) * 1.05)), 1) AS brake
@@ -189,6 +254,7 @@ SELECT
 	distance_m,
 	x,
 	y,
+	signed_kappa,
 	speed_kph,
 	throttle,
 	brake,
@@ -212,10 +278,36 @@ FROM deltas;
 		b.throttle,
 		b.brake,
 		ROUND(b.lap_time_s - a.lap_time_s, 4) AS delta_t,
+		ROUND(b.speed_kph - a.speed_kph, 2) AS speed_delta_kph,
+		ROUND((POWER(b.speed_kph / 3.6, 2) * b.signed_kappa * 3.5) / 9.81, 2) AS lat_g,
+		ROUND(
+			COALESCE(
+				((LEAD(b.speed_kph, 10) OVER (ORDER BY a.distance_m) - LAG(b.speed_kph, 10) OVER (ORDER BY a.distance_m)) / 3.6)
+				/ NULLIF(LEAD(b.lap_time_s, 10) OVER (ORDER BY a.distance_m) - LAG(b.lap_time_s, 10) OVER (ORDER BY a.distance_m), 0.0)
+				/ 9.81,
+				0.0
+			),
+			2
+		) AS long_g,
 		LAG(b.brake, 1, 0.0) OVER (ORDER BY a.distance_m) AS prev_brake
 	FROM lap_a a
 	ASOF JOIN lap_b b
 		ON a.distance_m >= b.distance_m
+),
+geared AS (
+	SELECT
+		*,
+		CASE
+			WHEN speed_kph < 75.0 THEN 1
+			WHEN speed_kph < 110.0 THEN 2
+			WHEN speed_kph < 145.0 THEN 3
+			WHEN speed_kph < 180.0 THEN 4
+			WHEN speed_kph < 218.0 THEN 5
+			WHEN speed_kph < 252.0 THEN 6
+			WHEN speed_kph < 285.0 THEN 7
+			ELSE 8
+		END AS gear
+	FROM aligned
 )
 SELECT
 	distance_m,
@@ -225,12 +317,31 @@ SELECT
 	throttle,
 	brake,
 	delta_t,
+	speed_delta_kph,
+	lat_g,
+	long_g,
+	gear,
+	ROUND(
+		9100.0 + 3700.0 * LEAST(1.0, GREATEST(0.0,
+			(speed_kph - CASE gear
+				WHEN 1 THEN 40.0
+				WHEN 2 THEN 75.0
+				WHEN 3 THEN 110.0
+				WHEN 4 THEN 145.0
+				WHEN 5 THEN 180.0
+				WHEN 6 THEN 218.0
+				WHEN 7 THEN 252.0
+				ELSE 285.0
+			END) / 38.0
+		)),
+		0
+	) AS rpm,
 	CASE
 		WHEN brake >= ${brakeThreshold}
 			AND (brake >= prev_brake * 0.85 OR prev_brake >= ${brakeThreshold})
 		THEN 1 ELSE 0
 	END AS is_braking_zone
-FROM aligned
+FROM geared
 ORDER BY distance_m;`;
 	},
 };

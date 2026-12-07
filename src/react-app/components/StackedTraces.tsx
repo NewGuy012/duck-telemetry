@@ -1,8 +1,19 @@
-import { useEffect, useMemo, useRef } from "react";
+import {
+	forwardRef,
+	useCallback,
+	useEffect,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	type PointerEvent,
+} from "react";
+import { Activity } from "lucide-react";
 import * as echarts from "echarts/core";
 import { LineChart, ScatterChart } from "echarts/charts";
 import {
 	AxisPointerComponent,
+	DataZoomComponent,
 	DatasetComponent,
 	GridComponent,
 	MarkLineComponent,
@@ -12,6 +23,12 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsCoreOption } from "echarts/core";
 import type { QueryResult, TraceDef } from "../types/telemetry";
+import { SignalDropdown } from "./SignalDropdown";
+import {
+	TimeSliceBar,
+	type ChartInteractionMode,
+	type SliceWindow,
+} from "./TimeSliceBar";
 
 echarts.use([
 	LineChart,
@@ -19,21 +36,40 @@ echarts.use([
 	GridComponent,
 	TooltipComponent,
 	AxisPointerComponent,
+	DataZoomComponent,
 	DatasetComponent,
 	MarkLineComponent,
 	TitleComponent,
 	CanvasRenderer,
 ]);
 
+export interface StackedTracesHandle {
+	setHoverIndex: (index: number | null) => void;
+}
+
 interface StackedTracesProps {
 	traces: TraceDef[];
+	selectedColumns: string[];
+	onToggleColumn: (column: string) => void;
+	onSelectDefaults: () => void;
+	onSelectAll: () => void;
 	xColumn: string;
 	xLabel: string;
 	xUnit: string;
+	accentColor: string;
 	queryResult: QueryResult | null;
+	sliceWindow: SliceWindow;
+	onChangeSlice: (next: SliceWindow) => void;
 	onHoverIndex: (index: number | null) => void;
 	isLoading?: boolean;
 }
+
+const GRID_LEFT_PX = 60;
+const GRID_RIGHT_PX = 18;
+const TOP_MARGIN_PX = 26;
+const BOTTOM_MARGIN_PX = 42;
+const GAP_PX = 28;
+const MIN_TRACE_HEIGHT_PX = 76;
 
 function findNearestIndex(
 	xArr: ArrayLike<number | string>,
@@ -61,367 +97,835 @@ function findNearestIndex(
 	return lo;
 }
 
-export function StackedTraces({
-	traces,
-	xColumn,
-	xLabel,
-	xUnit,
-	queryResult,
-	onHoverIndex,
-	isLoading = false,
-}: StackedTracesProps) {
-	const chartHostRef = useRef<HTMLDivElement | null>(null);
-	const chartRef = useRef<echarts.ECharts | null>(null);
-	const onHoverRef = useRef(onHoverIndex);
-	const queryRef = useRef(queryResult);
+export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>(
+	function StackedTraces(
+		{
+			traces,
+			selectedColumns,
+			onToggleColumn,
+			onSelectDefaults,
+			onSelectAll,
+			xColumn,
+			xLabel,
+			xUnit,
+			accentColor,
+			queryResult,
+			sliceWindow,
+			onChangeSlice,
+			onHoverIndex,
+			isLoading = false,
+		},
+		ref,
+	) {
+		const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+		const chartHostRef = useRef<HTMLDivElement | null>(null);
+		const chartRef = useRef<echarts.ECharts | null>(null);
+		const syncLineRef = useRef<HTMLDivElement | null>(null);
+		const syncBadgeRef = useRef<HTMLDivElement | null>(null);
+		const boxSelectRef = useRef<HTMLDivElement | null>(null);
+		const boxDragRef = useRef<{
+			startPx: number;
+			currentPx: number;
+			hostWidth: number;
+		} | null>(null);
 
-	useEffect(() => {
-		onHoverRef.current = onHoverIndex;
-	}, [onHoverIndex]);
+		const gridSpanRef = useRef<{ top: number; bottom: number }>({
+			top: TOP_MARGIN_PX,
+			bottom: 300,
+		});
+		const onHoverRef = useRef(onHoverIndex);
+		const onChangeSliceRef = useRef(onChangeSlice);
+		const queryRef = useRef(queryResult);
+		const lastSyncedSliceRef = useRef<SliceWindow>(sliceWindow);
 
-	useEffect(() => {
-		queryRef.current = queryResult;
-	}, [queryResult]);
+		const [wrapperHeight, setWrapperHeight] = useState(0);
+		const [interactionMode, setInteractionMode] =
+			useState<ChartInteractionMode>("zoom");
 
-	// Initialize single ECharts canvas instance once
-	useEffect(() => {
-		const host = chartHostRef.current;
-		if (!host) return;
+		useEffect(() => {
+			onHoverRef.current = onHoverIndex;
+		}, [onHoverIndex]);
 
-		const chart = echarts.init(host, undefined, { renderer: "canvas" });
-		chartRef.current = chart;
+		useEffect(() => {
+			onChangeSliceRef.current = onChangeSlice;
+		}, [onChangeSlice]);
 
-		const handlePointer = (event: unknown) => {
-			const current = queryRef.current;
-			if (!current || current.rowCount === 0) return;
+		useEffect(() => {
+			queryRef.current = queryResult;
+		}, [queryResult]);
 
-			const payload = event as {
-				axesInfo?: Array<{ value?: number | string }>;
-				dataIndex?: number;
+		const availableColumns = useMemo(() => {
+			return queryResult ? new Set(queryResult.columns) : null;
+		}, [queryResult]);
+
+		const selectedSet = useMemo(
+			() => new Set(selectedColumns),
+			[selectedColumns],
+		);
+
+		const activeTraces = useMemo(() => {
+			return traces.filter((t) => {
+				if (!selectedSet.has(t.column)) return false;
+				if (availableColumns && !availableColumns.has(t.column)) return false;
+				return true;
+			});
+		}, [traces, selectedSet, availableColumns]);
+
+		const xBounds = useMemo(() => {
+			if (!queryResult || queryResult.rowCount === 0) {
+				return { xMin: 0, xMax: 100 };
+			}
+			const xArr = queryResult.columnData[xColumn];
+			if (!xArr || xArr.length === 0) return { xMin: 0, xMax: 100 };
+			let min = Number.POSITIVE_INFINITY;
+			let max = Number.NEGATIVE_INFINITY;
+			for (let i = 0; i < queryResult.rowCount; i++) {
+				const v = Number(xArr[i]);
+				if (!Number.isFinite(v)) continue;
+				if (v < min) min = v;
+				if (v > max) max = v;
+			}
+			if (!Number.isFinite(min) || !Number.isFinite(max)) {
+				return { xMin: 0, xMax: 100 };
+			}
+			return { xMin: min, xMax: Math.max(max, min + 1e-6) };
+		}, [queryResult, xColumn]);
+
+		const canvasHeight = useMemo(() => {
+			const count = Math.max(1, activeTraces.length);
+			const minRequired =
+				TOP_MARGIN_PX +
+				BOTTOM_MARGIN_PX +
+				count * MIN_TRACE_HEIGHT_PX +
+				Math.max(0, count - 1) * GAP_PX;
+			return Math.max(wrapperHeight, minRequired);
+		}, [wrapperHeight, activeTraces.length]);
+
+		// Measure scroll wrapper height
+		useEffect(() => {
+			const wrap = scrollWrapRef.current;
+			if (!wrap) return;
+			const observer = new ResizeObserver((entries) => {
+				for (const entry of entries) {
+					setWrapperHeight(Math.floor(entry.contentRect.height));
+				}
+			});
+			observer.observe(wrap);
+			return () => observer.disconnect();
+		}, []);
+
+		// Initialize single ECharts canvas instance once per xColumn
+		useEffect(() => {
+			const host = chartHostRef.current;
+			if (!host) return;
+
+			const chart = echarts.init(host, undefined, { renderer: "canvas" });
+			chartRef.current = chart;
+
+			const handlePointer = (event: unknown) => {
+				const current = queryRef.current;
+				if (!current || current.rowCount === 0) return;
+
+				const payload = event as {
+					axesInfo?: Array<{ value?: number | string }>;
+					dataIndex?: number;
+				};
+
+				const xVal = payload.axesInfo?.[0]?.value;
+				if (xVal !== undefined && xVal !== null) {
+					const xArr = current.columnData[xColumn];
+					if (xArr && xArr.length > 0) {
+						const idx = findNearestIndex(xArr, Number(xVal));
+						onHoverRef.current(idx >= 0 ? idx : null);
+						return;
+					}
+				}
+
+				if (typeof payload.dataIndex === "number") {
+					onHoverRef.current(payload.dataIndex);
+				}
 			};
 
-			const xVal = payload.axesInfo?.[0]?.value;
-			if (xVal !== undefined && xVal !== null) {
-				const xArr = current.columnData[xColumn];
-				if (xArr && xArr.length > 0) {
-					const idx = findNearestIndex(xArr, Number(xVal));
-					onHoverRef.current(idx >= 0 ? idx : null);
+			const handleGlobalOut = () => {
+				onHoverRef.current(null);
+			};
+
+			const handleDataZoom = (event: unknown) => {
+				const payload = event as {
+					start?: number;
+					end?: number;
+					batch?: Array<{ start?: number; end?: number }>;
+				};
+				const item = payload.batch?.[0] ?? payload;
+				const start = item.start;
+				const end = item.end;
+				if (
+					typeof start !== "number" ||
+					typeof end !== "number" ||
+					!Number.isFinite(start) ||
+					!Number.isFinite(end)
+				) {
 					return;
 				}
+				const prev = lastSyncedSliceRef.current;
+				if (
+					Math.abs(start - prev.startPct) < 0.05 &&
+					Math.abs(end - prev.endPct) < 0.05
+				) {
+					return;
+				}
+				const clampedStart = Math.max(0, Math.min(99.5, start));
+				const clampedEnd = Math.min(100, Math.max(clampedStart + 0.5, end));
+				const next = { startPct: clampedStart, endPct: clampedEnd };
+				lastSyncedSliceRef.current = next;
+				onChangeSliceRef.current(next);
+			};
+
+			chart.on("updateAxisPointer", handlePointer);
+			chart.on("globalout", handleGlobalOut);
+			chart.on("datazoom", handleDataZoom);
+
+			const observer = new ResizeObserver(() => {
+				chart.resize();
+			});
+			observer.observe(host);
+
+			return () => {
+				observer.disconnect();
+				chart.off("updateAxisPointer", handlePointer);
+				chart.off("globalout", handleGlobalOut);
+				chart.off("datazoom", handleDataZoom);
+				chart.dispose();
+				chartRef.current = null;
+			};
+		}, [xColumn]);
+
+		// Sync external sliceWindow changes into ECharts via dispatchAction
+		useEffect(() => {
+			const chart = chartRef.current;
+			if (!chart) return;
+			const prev = lastSyncedSliceRef.current;
+			if (
+				Math.abs(sliceWindow.startPct - prev.startPct) < 0.05 &&
+				Math.abs(sliceWindow.endPct - prev.endPct) < 0.05
+			) {
+				return;
+			}
+			lastSyncedSliceRef.current = sliceWindow;
+			chart.dispatchAction({
+				type: "dataZoom",
+				dataZoomIndex: 0,
+				start: sliceWindow.startPct,
+				end: sliceWindow.endPct,
+			});
+		}, [sliceWindow]);
+
+		// Imperative external hover crosshair when hovering SpatialCanvas
+		useImperativeHandle(
+			ref,
+			() => ({
+				setHoverIndex(index: number | null) {
+					const line = syncLineRef.current;
+					const badge = syncBadgeRef.current;
+					const chart = chartRef.current;
+					if (!line || !badge) return;
+
+					if (
+						index === null ||
+						!chart ||
+						!queryResult ||
+						index < 0 ||
+						index >= queryResult.rowCount
+					) {
+						line.style.opacity = "0";
+						badge.style.opacity = "0";
+						return;
+					}
+
+					const xVal = Number(queryResult.columnData[xColumn]?.[index]);
+					if (!Number.isFinite(xVal)) {
+						line.style.opacity = "0";
+						badge.style.opacity = "0";
+						return;
+					}
+
+					try {
+						const pixelX = chart.convertToPixel({ xAxisIndex: 0 }, xVal);
+						const hostW = chartHostRef.current?.clientWidth ?? 0;
+						if (
+							!Number.isFinite(pixelX) ||
+							pixelX < GRID_LEFT_PX ||
+							pixelX > hostW - GRID_RIGHT_PX
+						) {
+							line.style.opacity = "0";
+							badge.style.opacity = "0";
+							return;
+						}
+						const span = gridSpanRef.current;
+						line.style.left = `${pixelX}px`;
+						line.style.top = `${span.top}px`;
+						line.style.height = `${Math.max(0, span.bottom - span.top)}px`;
+						line.style.opacity = "1";
+
+						badge.textContent = `${xVal.toFixed(1)} ${xUnit}`;
+						badge.style.left = `${pixelX}px`;
+						badge.style.top = `${Math.max(4, span.top - 20)}px`;
+						badge.style.opacity = "1";
+					} catch {
+						line.style.opacity = "0";
+						badge.style.opacity = "0";
+					}
+				},
+			}),
+			[queryResult, xColumn, xUnit],
+		);
+
+		// Update ECharts multi-grid option with pixel-exact spacing
+		useEffect(() => {
+			const chart = chartRef.current;
+			if (!chart) return;
+
+			if (syncLineRef.current) syncLineRef.current.style.opacity = "0";
+			if (syncBadgeRef.current) syncBadgeRef.current.style.opacity = "0";
+
+			if (
+				!queryResult ||
+				queryResult.rowCount === 0 ||
+				!queryResult.columnData[xColumn] ||
+				activeTraces.length === 0 ||
+				canvasHeight <= 0
+			) {
+				chart.clear();
+				return;
 			}
 
-			if (typeof payload.dataIndex === "number") {
-				onHoverRef.current(payload.dataIndex);
-			}
-		};
-
-		const handleGlobalOut = () => {
-			onHoverRef.current(null);
-		};
-
-		chart.on("updateAxisPointer", handlePointer);
-		chart.on("globalout", handleGlobalOut);
-
-		const observer = new ResizeObserver(() => {
 			chart.resize();
-		});
-		observer.observe(host);
 
-		return () => {
-			observer.disconnect();
-			chart.off("updateAxisPointer", handlePointer);
-			chart.off("globalout", handleGlobalOut);
-			chart.dispose();
-			chartRef.current = null;
-		};
-	}, [xColumn]);
+			const count = activeTraces.length;
+			const usableH = Math.max(
+				count * 36,
+				canvasHeight - TOP_MARGIN_PX - BOTTOM_MARGIN_PX - GAP_PX * (count - 1),
+			);
+			const eachH = usableH / count;
 
-	// Filter only traces whose columns exist in current query result (graceful on custom SQL)
-	const activeTraces = useMemo(() => {
-		if (!queryResult) return traces;
-		const cols = new Set(queryResult.columns);
-		const matching = traces.filter((t) => cols.has(t.column));
-		return matching.length > 0 ? matching : traces;
-	}, [traces, queryResult]);
+			gridSpanRef.current = {
+				top: TOP_MARGIN_PX,
+				bottom: TOP_MARGIN_PX + count * eachH + Math.max(0, count - 1) * GAP_PX,
+			};
 
-	// Update ECharts multi-grid option whenever data or traces change
-	useEffect(() => {
-		const chart = chartRef.current;
-		if (!chart) return;
+			const grids: Record<string, unknown>[] = [];
+			const xAxes: Record<string, unknown>[] = [];
+			const yAxes: Record<string, unknown>[] = [];
+			const titles: Record<string, unknown>[] = [];
+			const series: Record<string, unknown>[] = [];
 
-		if (
-			!queryResult ||
-			queryResult.rowCount === 0 ||
-			!queryResult.columnData[xColumn]
-		) {
-			chart.clear();
-			return;
-		}
+			for (let i = 0; i < count; i++) {
+				const trace = activeTraces[i];
+				const gridTop = TOP_MARGIN_PX + i * (eachH + GAP_PX);
+				const titleTop = Math.max(4, gridTop - 19);
+				const isLast = i === count - 1;
 
-		const count = activeTraces.length;
-		const topPadPct = 7;
-		const bottomPadPct = 8;
-		const gapPct = 6.2;
-		const usablePct = 100 - topPadPct - bottomPadPct - gapPct * (count - 1);
-		const eachHeightPct = usablePct / count;
+				grids.push({
+					left: GRID_LEFT_PX,
+					right: GRID_RIGHT_PX,
+					top: Math.round(gridTop),
+					height: Math.round(eachH),
+				});
 
-		const grids: Record<string, unknown>[] = [];
-		const xAxes: Record<string, unknown>[] = [];
-		const yAxes: Record<string, unknown>[] = [];
-		const titles: Record<string, unknown>[] = [];
-		const series: Record<string, unknown>[] = [];
-
-		for (let i = 0; i < count; i++) {
-			const trace = activeTraces[i];
-			const topPct = topPadPct + i * (eachHeightPct + gapPct);
-			const isLast = i === count - 1;
-
-			grids.push({
-				left: 56,
-				right: 18,
-				top: `${topPct.toFixed(2)}%`,
-				height: `${eachHeightPct.toFixed(2)}%`,
-			});
-
-			titles.push({
-				text: `${trace.label}${trace.unit ? ` (${trace.unit})` : ""}`,
-				left: 56,
-				top: `${Math.max(0.5, topPct - 4.2).toFixed(2)}%`,
-				textStyle: {
-					color: "#94a3b8",
-					fontSize: 11,
-					fontWeight: 500,
-					fontFamily: "ui-sans-serif, system-ui, sans-serif",
-				},
-			});
-
-			xAxes.push({
-				type: "value",
-				gridIndex: i,
-				min: "dataMin",
-				max: "dataMax",
-				axisLine: { lineStyle: { color: "rgba(51,65,85,0.6)" } },
-				axisTick: { show: isLast, lineStyle: { color: "rgba(71,85,105,0.6)" } },
-				axisLabel: {
-					show: isLast,
-					color: "#64748b",
-					fontSize: 10,
-					fontFamily: "ui-monospace, monospace",
-					formatter: (v: number) => `${Math.round(v)}`,
-				},
-				splitLine: {
-					show: true,
-					lineStyle: { color: "rgba(30,41,59,0.55)", width: 1 },
-				},
-				name: isLast ? `${xLabel} (${xUnit})` : undefined,
-				nameLocation: "middle",
-				nameGap: 20,
-				nameTextStyle: {
-					color: "#64748b",
-					fontSize: 10,
-					fontFamily: "ui-monospace, monospace",
-				},
-			});
-
-			yAxes.push({
-				type: "value",
-				gridIndex: i,
-				scale: true,
-				min: trace.yMin,
-				max: trace.yMax,
-				splitNumber: 3,
-				axisLine: { show: false },
-				axisTick: { show: false },
-				axisLabel: {
-					color: "#64748b",
-					fontSize: 10,
-					fontFamily: "ui-monospace, monospace",
-				},
-				splitLine: {
-					show: true,
-					lineStyle: { color: "rgba(30,41,59,0.55)", width: 1 },
-				},
-			});
-
-			series.push({
-				name: trace.label,
-				type: "line",
-				xAxisIndex: i,
-				yAxisIndex: i,
-				showSymbol: false,
-				sampling: queryResult.rowCount > 4500 ? "lttb" : undefined,
-				animation: false,
-				lineStyle: {
-					color: trace.color,
-					width: 1.5,
-				},
-				itemStyle: {
-					color: trace.color,
-				},
-				areaStyle: trace.areaFill
-					? {
-							color: trace.color,
-							opacity: 0.08,
-						}
-					: undefined,
-				encode: {
-					x: xColumn,
-					y: trace.column,
-				},
-				markLine: trace.zeroLine
-					? {
-							silent: true,
-							symbol: "none",
-							lineStyle: {
-								color: "rgba(148,163,184,0.35)",
-								type: "dashed",
-								width: 1,
+				titles.push({
+					text: `{dot|●} {name|${trace.label}${trace.unit ? ` (${trace.unit})` : ""}}`,
+					left: GRID_LEFT_PX,
+					top: Math.round(titleTop),
+					textStyle: {
+						rich: {
+							dot: {
+								color: trace.color,
+								fontSize: 9,
+								padding: [0, 4, 0, 0],
 							},
-							label: { show: false },
-							data: [{ yAxis: 0 }],
-						}
-					: undefined,
-			});
+							name: {
+								color: "#cbd5e1",
+								fontSize: 11,
+								fontWeight: 500,
+								fontFamily: "ui-sans-serif, system-ui, sans-serif",
+							},
+						},
+					},
+				});
 
-			// Optional slim anomaly/braking highlight dots on flagged rows
-			if (trace.flagColumn && queryResult.columnData[trace.flagColumn]) {
-				const flags = queryResult.columnData[trace.flagColumn];
-				const xData = queryResult.columnData[xColumn];
-				const yData = queryResult.columnData[trace.column];
-				if (flags && xData && yData) {
-					const pts: Array<[number, number]> = [];
-					const stride = Math.max(1, Math.floor(queryResult.rowCount / 1800));
-					for (let r = 0; r < queryResult.rowCount; r += stride) {
-						if (Number(flags[r]) >= 1) {
-							const vx = Number(xData[r]);
-							const vy = Number(yData[r]);
-							if (Number.isFinite(vx) && Number.isFinite(vy)) {
-								pts.push([vx, vy]);
+				xAxes.push({
+					type: "value",
+					gridIndex: i,
+					min: "dataMin",
+					max: "dataMax",
+					axisLine: { lineStyle: { color: "rgba(51,65,85,0.65)" } },
+					axisTick: {
+						show: isLast,
+						lineStyle: { color: "rgba(71,85,105,0.65)" },
+					},
+					axisLabel: {
+						show: isLast,
+						color: "#94a3b8",
+						fontSize: 10,
+						fontFamily: "ui-monospace, monospace",
+						formatter: (v: number) => `${Math.round(v)}`,
+					},
+					splitLine: {
+						show: true,
+						lineStyle: { color: "rgba(30,41,59,0.55)", width: 1 },
+					},
+					name: isLast ? `${xLabel} (${xUnit})` : undefined,
+					nameLocation: "middle",
+					nameGap: 22,
+					nameTextStyle: {
+						color: "#94a3b8",
+						fontSize: 10,
+						fontFamily: "ui-monospace, monospace",
+					},
+				});
+
+				yAxes.push({
+					type: "value",
+					gridIndex: i,
+					scale: true,
+					min: trace.yMin,
+					max: trace.yMax,
+					splitNumber: eachH < 75 ? 2 : 3,
+					axisLine: { show: false },
+					axisTick: { show: false },
+					axisLabel: {
+						color: "#64748b",
+						fontSize: 10,
+						fontFamily: "ui-monospace, monospace",
+					},
+					splitLine: {
+						show: true,
+						lineStyle: { color: "rgba(30,41,59,0.55)", width: 1 },
+					},
+				});
+
+				series.push({
+					name: trace.label,
+					type: "line",
+					xAxisIndex: i,
+					yAxisIndex: i,
+					showSymbol: false,
+					sampling: queryResult.rowCount > 5000 ? "lttb" : undefined,
+					animation: false,
+					lineStyle: {
+						color: trace.color,
+						width: 1.5,
+					},
+					itemStyle: {
+						color: trace.color,
+					},
+					areaStyle: trace.areaFill
+						? {
+								color: trace.color,
+								opacity: 0.08,
+							}
+						: undefined,
+					encode: {
+						x: xColumn,
+						y: trace.column,
+					},
+					markLine: trace.zeroLine
+						? {
+								silent: true,
+								symbol: "none",
+								lineStyle: {
+									color: "rgba(148,163,184,0.35)",
+									type: "dashed",
+									width: 1,
+								},
+								label: { show: false },
+								data: [{ yAxis: 0 }],
+							}
+						: undefined,
+				});
+
+				if (trace.flagColumn && queryResult.columnData[trace.flagColumn]) {
+					const flags = queryResult.columnData[trace.flagColumn];
+					const xData = queryResult.columnData[xColumn];
+					const yData = queryResult.columnData[trace.column];
+					if (flags && xData && yData) {
+						const pts: Array<[number, number]> = [];
+						const stride = Math.max(1, Math.floor(queryResult.rowCount / 1800));
+						for (let r = 0; r < queryResult.rowCount; r += stride) {
+							if (Number(flags[r]) >= 1) {
+								const vx = Number(xData[r]);
+								const vy = Number(yData[r]);
+								if (Number.isFinite(vx) && Number.isFinite(vy)) {
+									pts.push([vx, vy]);
+								}
 							}
 						}
-					}
-					if (pts.length > 0) {
-						series.push({
-							name: `${trace.label} Flag`,
-							type: "scatter",
-							xAxisIndex: i,
-							yAxisIndex: i,
-							symbolSize: 4,
-							animation: false,
-							silent: true,
-							tooltip: { show: false },
-							itemStyle: {
-								color: trace.flagColor ?? "#f43f5e",
-								opacity: 0.85,
-							},
-							data: pts,
-						});
+						if (pts.length > 0) {
+							series.push({
+								name: `${trace.label} Flag`,
+								type: "scatter",
+								xAxisIndex: i,
+								yAxisIndex: i,
+								symbolSize: 4,
+								animation: false,
+								silent: true,
+								tooltip: { show: false },
+								itemStyle: {
+									color: trace.flagColor ?? "#f43f5e",
+									opacity: 0.85,
+								},
+								data: pts,
+							});
+						}
 					}
 				}
 			}
-		}
 
-		const option: EChartsCoreOption = {
-			animation: false,
-			backgroundColor: "transparent",
-			dataset: {
-				source: queryResult.columnData,
-			},
-			grid: grids,
-			title: titles,
-			xAxis: xAxes,
-			yAxis: yAxes,
-			axisPointer: {
-				link: [{ xAxisIndex: "all" }],
-				lineStyle: {
-					color: "rgba(226,232,240,0.45)",
-					width: 1,
-					type: "dashed",
+			const option: EChartsCoreOption = {
+				animation: false,
+				backgroundColor: "transparent",
+				dataset: {
+					source: queryResult.columnData,
 				},
-			},
-			tooltip: {
-				trigger: "axis",
-				axisPointer: { type: "line" },
-				backgroundColor: "rgba(2, 6, 23, 0.94)",
-				borderColor: "rgba(51, 65, 85, 0.85)",
-				borderWidth: 1,
-				padding: [8, 10],
-				textStyle: {
-					color: "#e2e8f0",
-					fontSize: 11,
-					fontFamily: "ui-monospace, monospace",
+				grid: grids,
+				title: titles,
+				xAxis: xAxes,
+				yAxis: yAxes,
+				dataZoom: [
+					{
+						type: "inside",
+						id: "x-inside-zoom",
+						xAxisIndex: activeTraces.map((_, idx) => idx),
+						filterMode: "filter",
+						zoomOnMouseWheel: true,
+						moveOnMouseMove: interactionMode === "pan",
+						moveOnMouseWheel: false,
+						preventDefaultMouseMove: interactionMode === "pan",
+						throttle: 0,
+						minSpan: 0.5,
+						start: lastSyncedSliceRef.current.startPct,
+						end: lastSyncedSliceRef.current.endPct,
+					},
+				],
+				axisPointer: {
+					link: [{ xAxisIndex: "all" }],
+					lineStyle: {
+						color: "rgba(226,232,240,0.45)",
+						width: 1,
+						type: "dashed",
+					},
 				},
-				formatter: (params: unknown) => {
-					const list = Array.isArray(params)
-						? (params as Array<{
-								seriesName?: string;
-								color?: string;
-								value?: unknown;
-								dataIndex?: number;
-							}>)
-						: [];
-					if (list.length === 0) return "";
-					const xVal =
-						queryResult.columnData[xColumn]?.[list[0]?.dataIndex ?? 0];
-					const xDisplay = Number.isFinite(Number(xVal))
-						? `${Number(xVal).toFixed(1)} ${xUnit}`
-						: "";
-					const lines = [
-						`<div style="color:#94a3b8;margin-bottom:4px;font-size:10px;">${xLabel}: ${xDisplay}</div>`,
-					];
-					const seen = new Set<string>();
-					for (const item of list) {
-						const sName = item.seriesName ?? "";
-						if (!sName || sName.endsWith(" Flag") || seen.has(sName)) continue;
-						seen.add(sName);
-						const traceDef = activeTraces.find((t) => t.label === sName);
-						const rawVal = traceDef
-							? queryResult.columnData[traceDef.column]?.[item.dataIndex ?? 0]
-							: undefined;
-						const num = Number(rawVal);
-						const valText = Number.isFinite(num)
-							? `${num.toFixed(2)}${traceDef?.unit ? ` ${traceDef.unit}` : ""}`
-							: "—";
-						lines.push(
-							`<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">` +
-								`<span style="display:inline-flex;align-items:center;gap:6px;">` +
-								`<span style="width:6px;height:6px;border-radius:9999px;background:${traceDef?.color ?? "#cbd5e1"};"></span>` +
-								`${sName}</span>` +
-								`<span style="color:#f8fafc;">${valText}</span></div>`,
-						);
-					}
-					return lines.join("");
+				tooltip: {
+					trigger: "axis",
+					axisPointer: { type: "line" },
+					backgroundColor: "rgba(2, 6, 23, 0.94)",
+					borderColor: "rgba(51, 65, 85, 0.85)",
+					borderWidth: 1,
+					padding: [8, 10],
+					textStyle: {
+						color: "#e2e8f0",
+						fontSize: 11,
+						fontFamily: "ui-monospace, monospace",
+					},
+					formatter: (params: unknown) => {
+						const list = Array.isArray(params)
+							? (params as Array<{
+									seriesName?: string;
+									dataIndex?: number;
+								}>)
+							: [];
+						if (list.length === 0) return "";
+						const xVal =
+							queryResult.columnData[xColumn]?.[list[0]?.dataIndex ?? 0];
+						const xDisplay = Number.isFinite(Number(xVal))
+							? `${Number(xVal).toFixed(1)} ${xUnit}`
+							: "";
+						const lines = [
+							`<div style="color:#94a3b8;margin-bottom:4px;font-size:10px;">${xLabel}: ${xDisplay}</div>`,
+						];
+						const seen = new Set<string>();
+						for (const item of list) {
+							const sName = item.seriesName ?? "";
+							if (!sName || sName.endsWith(" Flag") || seen.has(sName)) continue;
+							seen.add(sName);
+							const traceDef = activeTraces.find((t) => t.label === sName);
+							const rawVal = traceDef
+								? queryResult.columnData[traceDef.column]?.[item.dataIndex ?? 0]
+								: undefined;
+							const num = Number(rawVal);
+							const valText = Number.isFinite(num)
+								? `${num.toFixed(2)}${traceDef?.unit ? ` ${traceDef.unit}` : ""}`
+								: "—";
+							lines.push(
+								`<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">` +
+									`<span style="display:inline-flex;align-items:center;gap:6px;">` +
+									`<span style="width:6px;height:6px;border-radius:9999px;background:${traceDef?.color ?? "#cbd5e1"};"></span>` +
+									`${sName}</span>` +
+									`<span style="color:#f8fafc;">${valText}</span></div>`,
+							);
+						}
+						return lines.join("");
+					},
 				},
+				series,
+			};
+
+			chart.setOption(option, { notMerge: true, lazyUpdate: false });
+		}, [
+			queryResult,
+			activeTraces,
+			xColumn,
+			xLabel,
+			xUnit,
+			canvasHeight,
+			interactionMode,
+		]);
+
+		// Box-Zoom selection handlers on the chart surface
+		const handleChartPointerDown = useCallback(
+			(e: PointerEvent<HTMLDivElement>) => {
+				if (
+					interactionMode !== "zoom" ||
+					e.button !== 0 ||
+					!queryResult ||
+					queryResult.rowCount === 0 ||
+					activeTraces.length === 0
+				) {
+					return;
+				}
+				const host = chartHostRef.current;
+				if (!host) return;
+				const rect = host.getBoundingClientRect();
+				const px = e.clientX - rect.left;
+				if (px < GRID_LEFT_PX || px > rect.width - GRID_RIGHT_PX) return;
+
+				host.setPointerCapture(e.pointerId);
+				boxDragRef.current = {
+					startPx: px,
+					currentPx: px,
+					hostWidth: rect.width,
+				};
+
+				const box = boxSelectRef.current;
+				if (box) {
+					const span = gridSpanRef.current;
+					box.style.top = `${span.top}px`;
+					box.style.height = `${Math.max(0, span.bottom - span.top)}px`;
+					box.style.left = `${px}px`;
+					box.style.width = "0px";
+					box.style.opacity = "1";
+				}
 			},
-			series,
-		};
+			[interactionMode, queryResult, activeTraces.length],
+		);
 
-		chart.setOption(option, { notMerge: true, lazyUpdate: false });
-	}, [queryResult, activeTraces, xColumn, xLabel, xUnit]);
+		const handleChartPointerMove = useCallback(
+			(e: PointerEvent<HTMLDivElement>) => {
+				const drag = boxDragRef.current;
+				const host = chartHostRef.current;
+				if (!drag || !host) return;
+				const rect = host.getBoundingClientRect();
+				const clampedPx = Math.max(
+					GRID_LEFT_PX,
+					Math.min(drag.hostWidth - GRID_RIGHT_PX, e.clientX - rect.left),
+				);
+				drag.currentPx = clampedPx;
 
-	return (
-		<div className="flex-1 min-h-0 flex flex-col rounded-lg border border-slate-800/80 bg-slate-900/25 overflow-hidden">
-			<div className="h-10 shrink-0 border-b border-slate-800/80 px-3.5 flex items-center justify-between">
-				<h2 className="text-xs font-medium tracking-wide text-slate-300">
-					Synchronized Telemetry Channels
-				</h2>
-				<span className="text-[11px] font-mono tabular-nums text-slate-500">
-					{queryResult
-						? `${queryResult.rowCount.toLocaleString()} samples`
-						: "—"}
-				</span>
-			</div>
+				const box = boxSelectRef.current;
+				if (box) {
+					const left = Math.min(drag.startPx, clampedPx);
+					const width = Math.abs(clampedPx - drag.startPx);
+					box.style.left = `${left}px`;
+					box.style.width = `${width}px`;
+				}
+			},
+			[],
+		);
 
-			<div className="relative flex-1 min-h-0">
-				<div ref={chartHostRef} className="h-full w-full" />
-				{(!queryResult || queryResult.rowCount === 0 || isLoading) && (
-					<div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-						<span className="text-xs font-mono text-slate-500">
-							{isLoading ? "Running DuckDB query..." : "No trace data"}
-						</span>
+		const handleChartPointerUp = useCallback(
+			(e: PointerEvent<HTMLDivElement>) => {
+				const drag = boxDragRef.current;
+				if (!drag) return;
+				boxDragRef.current = null;
+
+				const host = chartHostRef.current;
+				if (host && host.hasPointerCapture(e.pointerId)) {
+					host.releasePointerCapture(e.pointerId);
+				}
+				const box = boxSelectRef.current;
+				if (box) {
+					box.style.opacity = "0";
+				}
+
+				const width = Math.abs(drag.currentPx - drag.startPx);
+				const chart = chartRef.current;
+				if (width < 8 || !chart) return;
+
+				try {
+					const leftPx = Math.min(drag.startPx, drag.currentPx);
+					const rightPx = Math.max(drag.startPx, drag.currentPx);
+					const v1 = Number(chart.convertFromPixel({ xAxisIndex: 0 }, leftPx));
+					const v2 = Number(chart.convertFromPixel({ xAxisIndex: 0 }, rightPx));
+					if (!Number.isFinite(v1) || !Number.isFinite(v2)) return;
+
+					const spanX = Math.max(xBounds.xMax - xBounds.xMin, 1e-6);
+					const p1 = Math.max(
+						0,
+						Math.min(99.5, ((Math.min(v1, v2) - xBounds.xMin) / spanX) * 100),
+					);
+					const p2 = Math.min(
+						100,
+						Math.max(p1 + 0.5, ((Math.max(v1, v2) - xBounds.xMin) / spanX) * 100),
+					);
+					onChangeSlice({ startPct: p1, endPct: p2 });
+				} catch {
+					// Ignore conversion failure when chart axis isn't initialized
+				}
+			},
+			[xBounds.xMin, xBounds.xMax, onChangeSlice],
+		);
+
+		return (
+			<div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden">
+				{/* Section Header */}
+				<div className="shrink-0 border-b border-slate-800/80 bg-slate-900/60 px-4 py-2.5 flex flex-col gap-1.5">
+					<div className="flex items-center justify-between gap-2">
+						<div className="flex items-center gap-2.5 min-w-0">
+							<div
+								className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
+								style={{
+									borderColor: `${accentColor}35`,
+									backgroundColor: `${accentColor}12`,
+									color: accentColor,
+								}}
+							>
+								<Activity className="h-3.5 w-3.5" />
+							</div>
+							<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+								<span
+									className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
+									style={{ color: accentColor }}
+								>
+									Time Series View
+								</span>
+								<h2
+									id="traces-section-title"
+									className="text-xs sm:text-sm font-semibold text-slate-100 truncate"
+								>
+									Synchronized Telemetry Channels
+								</h2>
+							</div>
+						</div>
+
+						<div className="flex items-center gap-2 shrink-0">
+							<SignalDropdown
+								traces={traces}
+								selectedColumns={selectedColumns}
+								availableColumns={availableColumns}
+								accentColor={accentColor}
+								onToggleColumn={onToggleColumn}
+								onSelectDefaults={onSelectDefaults}
+								onSelectAll={onSelectAll}
+							/>
+
+							<span className="hidden sm:inline-flex rounded-md border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-[11px] font-mono tabular-nums text-slate-300">
+								{queryResult
+									? `${queryResult.rowCount.toLocaleString()} samples`
+									: "—"}
+							</span>
+						</div>
 					</div>
-				)}
+
+					<p className="pl-9.5 text-[11px] text-slate-400 truncate">
+						Aligned along {xLabel} ({xUnit}) — select signals, slice range, or
+						drag to zoom & pan
+					</p>
+				</div>
+
+				{/* Time Slice, Pan & Zoom Bar */}
+				<TimeSliceBar
+					xLabel={xLabel}
+					xUnit={xUnit}
+					xMin={xBounds.xMin}
+					xMax={xBounds.xMax}
+					sliceWindow={sliceWindow}
+					interactionMode={interactionMode}
+					accentColor={accentColor}
+					disabled={!queryResult || queryResult.rowCount === 0}
+					onChangeSlice={onChangeSlice}
+					onChangeMode={setInteractionMode}
+				/>
+
+				{/* Scrollable Charts Host */}
+				<div
+					ref={scrollWrapRef}
+					className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-slate-950/40"
+				>
+					<div
+						style={{ height: canvasHeight > 0 ? `${canvasHeight}px` : "100%" }}
+						className="relative w-full"
+					>
+						<div
+							ref={chartHostRef}
+							onPointerDown={handleChartPointerDown}
+							onPointerMove={handleChartPointerMove}
+							onPointerUp={handleChartPointerUp}
+							onPointerCancel={handleChartPointerUp}
+							className={`h-full w-full ${
+								interactionMode === "pan"
+									? "cursor-grab active:cursor-grabbing"
+									: "cursor-crosshair"
+							}`}
+						/>
+
+						{/* Drag Box-Zoom Selection Overlay */}
+						<div
+							ref={boxSelectRef}
+							style={{
+								opacity: 0,
+								borderColor: accentColor,
+								backgroundColor: `${accentColor}20`,
+							}}
+							className="pointer-events-none absolute border-x border-y transition-opacity duration-75"
+						/>
+
+						{/* Imperative external crosshair when hovering SpatialCanvas */}
+						<div
+							ref={syncLineRef}
+							style={{ opacity: 0 }}
+							className="pointer-events-none absolute w-px border-l border-dashed border-slate-200/70 transition-opacity duration-75"
+						/>
+						<div
+							ref={syncBadgeRef}
+							style={{ opacity: 0 }}
+							className="pointer-events-none absolute -translate-x-1/2 rounded border border-slate-700 bg-slate-950/95 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-200 transition-opacity duration-75"
+						/>
+					</div>
+
+					{activeTraces.length === 0 && !isLoading && (
+						<div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/60">
+							<span className="text-xs font-mono text-slate-400">
+								No telemetry signals selected
+							</span>
+							<button
+								type="button"
+								onClick={onSelectDefaults}
+								className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+							>
+								Show Main Signals
+							</button>
+						</div>
+					)}
+
+					{(!queryResult || queryResult.rowCount === 0 || isLoading) && (
+						<div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40">
+							<span className="rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-xs font-mono text-slate-400">
+								{isLoading ? "Running DuckDB query..." : "No trace data"}
+							</span>
+						</div>
+					)}
+				</div>
 			</div>
-		</div>
-	);
-}
+		);
+	},
+);

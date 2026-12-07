@@ -33,6 +33,8 @@ export const aerospaceCartridge: DomainConfig = {
 	],
 	spatial: {
 		title: "Flight Path Trajectory (km)",
+		description:
+			"2D ground track across all 6 flight phases colored by selected metric. Red markers indicate G-load or EGT threshold anomalies.",
 		xColumn: "x",
 		yColumn: "y",
 		defaultColorColumn: "altitude_ft",
@@ -59,6 +61,18 @@ export const aerospaceCartridge: DomainConfig = {
 				unit: "°C",
 				scale: "sequential",
 			},
+			{
+				column: "vertical_speed_fpm",
+				label: "Vertical Speed",
+				unit: "ft/min",
+				scale: "diverging",
+			},
+			{
+				column: "mach",
+				label: "Mach Number",
+				unit: "M",
+				scale: "sequential",
+			},
 		],
 	},
 	traces: [
@@ -67,6 +81,7 @@ export const aerospaceCartridge: DomainConfig = {
 			label: "Altitude",
 			unit: "ft",
 			color: "#818cf8",
+			defaultVisible: true,
 			areaFill: true,
 			yMin: 0,
 			yMax: 38000,
@@ -76,6 +91,7 @@ export const aerospaceCartridge: DomainConfig = {
 			label: "Airspeed",
 			unit: "kts",
 			color: "#22d3ee",
+			defaultVisible: true,
 			yMin: 0,
 			yMax: 520,
 		},
@@ -84,6 +100,7 @@ export const aerospaceCartridge: DomainConfig = {
 			label: "G-Force",
 			unit: "G",
 			color: "#f59e0b",
+			defaultVisible: true,
 			yMin: 0.2,
 			yMax: 2.0,
 			flagColumn: "is_anomaly",
@@ -94,8 +111,55 @@ export const aerospaceCartridge: DomainConfig = {
 			label: "Exhaust Gas Temp",
 			unit: "°C",
 			color: "#fb7185",
+			defaultVisible: true,
 			yMin: 500,
 			yMax: 900,
+			flagColumn: "is_anomaly",
+			flagColor: "#f43f5e",
+		},
+		{
+			column: "vertical_speed_fpm",
+			label: "Vertical Speed",
+			unit: "ft/min",
+			color: "#38bdf8",
+			defaultVisible: false,
+			zeroLine: true,
+		},
+		{
+			column: "mach",
+			label: "Mach Number",
+			unit: "M",
+			color: "#a78bfa",
+			defaultVisible: false,
+			yMin: 0,
+			yMax: 0.95,
+		},
+		{
+			column: "n1_pct",
+			label: "Engine N1 Thrust",
+			unit: "%",
+			color: "#34d399",
+			defaultVisible: false,
+			areaFill: true,
+			yMin: 0,
+			yMax: 105,
+		},
+		{
+			column: "fuel_flow_pph",
+			label: "Fuel Flow",
+			unit: "lb/hr",
+			color: "#facc15",
+			defaultVisible: false,
+			areaFill: true,
+		},
+		{
+			column: "aoa_deg",
+			label: "Angle of Attack",
+			unit: "deg",
+			color: "#f472b6",
+			defaultVisible: false,
+			yMin: 0,
+			yMax: 14,
 			flagColumn: "is_anomaly",
 			flagColor: "#f43f5e",
 		},
@@ -145,7 +209,15 @@ SELECT
 		WHEN time_s < 2780.0 THEN 635.0 + 8.0 * COS(time_s * 0.02)
 		WHEN time_s < 2945.0 THEN 680.0 + 115.0 * EXP(-POWER((time_s - 2920.0) / 16.0, 2))
 		ELSE 520.0
-	END, 1) AS egt_c
+	END, 1) AS egt_c,
+	ROUND(CASE
+		WHEN time_s < 180.0 THEN 94.0 + 3.0 * SIN(time_s * 0.05)
+		WHEN time_s < 750.0 THEN 89.0 + 1.5 * SIN(time_s * 0.03)
+		WHEN time_s < 2050.0 THEN 76.5 + 2.5 * SIN(time_s * 0.04)
+		WHEN time_s < 2780.0 THEN 34.0 + 2.0 * COS(time_s * 0.03)
+		WHEN time_s < 2910.0 THEN 61.0 + 6.0 * SIN(time_s * 0.06)
+		ELSE GREATEST(21.0, 58.0 - (time_s - 2910.0) * 0.8)
+	END, 1) AS n1_pct
 FROM seq;
 `.trim(),
 	buildQuery: (params) => {
@@ -161,6 +233,7 @@ FROM seq;
 		airspeed_kts,
 		g_force,
 		egt_c,
+		n1_pct,
 		AVG(altitude_ft) OVER (
 			ORDER BY time_s
 			ROWS BETWEEN 40 PRECEDING AND 40 FOLLOWING
@@ -183,6 +256,19 @@ SELECT
 	airspeed_kts,
 	g_force,
 	egt_c,
+	ROUND(delta_alt * 15.0, 0) AS vertical_speed_fpm,
+	ROUND((airspeed_kts * (1.0 + smooth_alt_ft * 0.000014)) / 661.5, 3) AS mach,
+	n1_pct,
+	ROUND((n1_pct * 122.0) * EXP(-smooth_alt_ft / 42000.0), 0) AS fuel_flow_pph,
+	ROUND(GREATEST(0.0,
+		CASE
+			WHEN time_s < 55.0 THEN 0.5
+			WHEN time_s < 750.0 THEN 6.2 + (g_force - 1.0) * 4.5
+			WHEN time_s < 2050.0 THEN 2.4 + (g_force - 1.0) * 4.2
+			WHEN time_s < 2915.0 THEN 4.8 + (g_force - 1.0) * 4.0
+			ELSE 0.8
+		END
+	), 2) AS aoa_deg,
 	CASE
 		WHEN time_s < 180.0 THEN 'Takeoff'
 		WHEN time_s > 2780.0 THEN 'Landing'

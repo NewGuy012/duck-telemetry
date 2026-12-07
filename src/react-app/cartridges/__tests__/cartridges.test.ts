@@ -30,8 +30,25 @@ describe("TelemetrySQL Cartridges", () => {
 	test("every cartridge has valid controls, traces, and spatial definitions", () => {
 		for (const cartridge of CARTRIDGES) {
 			expect(cartridge.initSql.length).toBeGreaterThan(100);
-			expect(cartridge.traces.length).toBeGreaterThanOrEqual(3);
+			expect(cartridge.traces.length).toBeGreaterThanOrEqual(8);
 			expect(cartridge.spatial.colorOptions.length).toBeGreaterThanOrEqual(2);
+
+			const defaultSignals = cartridge.traces.filter(
+				(t) => t.defaultVisible !== false,
+			);
+			const extraSignals = cartridge.traces.filter(
+				(t) => t.defaultVisible === false,
+			);
+			expect(defaultSignals.length).toBeGreaterThanOrEqual(3);
+			expect(extraSignals.length).toBeGreaterThanOrEqual(3);
+
+			const sql = cartridge.buildQuery(getDefaultParams(cartridge.controls));
+			for (const trace of cartridge.traces) {
+				expect(sql).toContain(trace.column);
+			}
+			for (const opt of cartridge.spatial.colorOptions) {
+				expect(sql).toContain(opt.column);
+			}
 
 			const colorCols = new Set(
 				cartridge.spatial.colorOptions.map((o) => o.column),

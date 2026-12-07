@@ -18,6 +18,7 @@ export interface TraceDef {
 	label: string;
 	unit: string;
 	color: string;
+	defaultVisible?: boolean;
 	areaFill?: boolean;
 	yMin?: number;
 	yMax?: number;
@@ -35,6 +36,7 @@ export interface SpatialColorOption {
 
 export interface SpatialConfig {
 	title: string;
+	description?: string;
 	xColumn: string;
 	yColumn: string;
 	defaultColorColumn: string;
