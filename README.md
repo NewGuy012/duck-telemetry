@@ -1,90 +1,72 @@
-# React + Vite + Hono + Cloudflare Workers
+<div align="center">
+  <img src="public/logo.svg" width="84" height="84" alt="TelemetrySQL Logo" />
+  <h1>TelemetrySQL</h1>
+  <p><strong>Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm</strong></p>
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/templates/tree/main/vite-react-template)
+  <p>
+    <img src="https://img.shields.io/badge/DuckDB--Wasm-1.33-FFF000?style=flat-square&logo=duckdb&logoColor=000000" alt="DuckDB-Wasm" />
+    <img src="https://img.shields.io/badge/React-19-090D16?style=flat-square&logo=react&logoColor=61DAFB" alt="React 19" />
+    <img src="https://img.shields.io/badge/TypeScript-6.0-090D16?style=flat-square&logo=typescript&logoColor=3178C6" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-v4-090D16?style=flat-square&logo=tailwindcss&logoColor=38BDF8" alt="Tailwind CSS v4" />
+    <img src="https://img.shields.io/badge/Apache_ECharts-6-090D16?style=flat-square&logo=apacheecharts&logoColor=AA344D" alt="Apache ECharts" />
+    <img src="https://img.shields.io/badge/Bun-1.4-090D16?style=flat-square&logo=bun&logoColor=FBF0DF" alt="Bun" />
+    <img src="https://img.shields.io/badge/Cloudflare_Workers-Edge-090D16?style=flat-square&logo=cloudflareworkers&logoColor=F38020" alt="Cloudflare Workers" />
+  </p>
+</div>
 
-This template provides a minimal setup for building a React application with TypeScript and Vite, designed to run on Cloudflare Workers. It features hot module replacement, ESLint integration, and the flexibility of Workers deployments.
+---
 
-![React + TypeScript + Vite + Cloudflare Workers](https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/fc7b4b62-442b-4769-641b-ad4422d74300/public)
+**TelemetrySQL** turns your browser into a local analytical engine. Using **DuckDB-Wasm** inside a Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database.
 
-<!-- dash-content-start -->
+## Domains (Swappable Cartridges)
 
-🚀 Supercharge your web development with this powerful stack:
+| Cartridge | Dataset | DuckDB Showcase | Controls |
+| :--- | :--- | :--- | :--- |
+| **Motorsport** (*PitWall SQL*) | 10,000-pt closed-loop GP circuit (`lap_a` vs `lap_b`) | `ASOF JOIN` alignment · `LAG()` braking zones · rolling `AVG()` | Brake Threshold, Smoothing |
+| **Aerospace** (*FlightDeck*) | 30,000-row 6-phase flight log | `AVG() OVER` · `STDDEV() OVER` · `CASE` classification | G-Load Limit, EGT Limit |
+| **EV Battery** (*ThermalLab*) | 50,000-row mountain drive cycle | `FLOOR` time bucketing · running `SUM() OVER` energy & regen | Downsample Resolution, Temp Alert |
 
-- [**React**](https://react.dev/) - A modern UI library for building interactive interfaces
-- [**Vite**](https://vite.dev/) - Lightning-fast build tooling and development server
-- [**Hono**](https://hono.dev/) - Ultralight, modern backend framework
-- [**Cloudflare Workers**](https://developers.cloudflare.com/workers/) - Edge computing platform for global deployment
+## Key Features
 
-### ✨ Key Features
+- **In-Browser DuckDB Engine:** Executes analytical SQL inside a browser Web Worker via jsDelivr Wasm bundles, keeping edge static assets lightweight and under Cloudflare Workers' 25 MiB limit.
+- **60fps Linked Visualizations:** A 1:1 HiDPI `<canvas>` Spatial Canvas synchronized with multi-grid Apache ECharts Stacked Traces—hovering any trace moves the marker along the 2D path.
+- **Glass Cockpit SQL Drawer:** Displays syntax-highlighted SQL, live millisecond timing, row counts, an editable **Custom SQL** mode (`Cmd/Ctrl+Enter`), and DuckDB's live `EXPLAIN` physical query plan.
+- **Dark Modern Theme by Default:** Clean obsidian-slate UI with hairline borders, tabular monospace metrics, and domain-specific accents.
 
-- 🔥 Hot Module Replacement (HMR) for rapid development
-- 📦 TypeScript support out of the box
-- 🛠️ ESLint configuration included
-- ⚡ Zero-config deployment to Cloudflare's global network
-- 🎯 API routes with Hono's elegant routing
-- 🔄 Full-stack development setup
-- 🔎 Built-in Observability to monitor your Worker
+## Quick Start
 
-Get started in minutes with local development or deploy directly via the Cloudflare dashboard. Perfect for building modern, performant web applications at the edge.
-
-<!-- dash-content-end -->
-
-## Getting Started
-
-To start a new project with this template, run:
-
-```bash
-npm create cloudflare@latest -- --template=cloudflare/templates/vite-react-template
-```
-
-A live deployment of this template is available at:
-[https://react-vite-template.templates.workers.dev](https://react-vite-template.templates.workers.dev)
-
-## Development
-
-Install dependencies:
+Requires [Bun](https://bun.sh/).
 
 ```bash
-npm install
+# Install dependencies
+bun install
+
+# Start local dev server
+bun run dev
 ```
 
-Start the development server with:
+Open [http://localhost:5173](http://localhost:5173) in your browser.
+
+## Commands
 
 ```bash
-npm run dev
+bun test          # Run cartridge, SQL highlighter, color scale, and boundary tests
+bun run lint      # Lint with ESLint
+bun run build     # Typecheck and build client + Cloudflare Worker bundles
+bun run preview   # Preview production Worker + SPA locally
+bun run check     # Full build + Wrangler deploy --dry-run check
+bun run deploy    # Deploy to Cloudflare Workers
 ```
 
-Your application will be available at [http://localhost:5173](http://localhost:5173).
+## Architecture
 
-## Production
-
-Build your project for production:
-
-```bash
-npm run build
+```text
+src/
+├── react-app/
+│   ├── cartridges/   # Swappable DomainConfig SQL & channel definitions
+│   ├── components/   # Domain-agnostic SpatialCanvas, StackedTraces, GlassCockpit
+│   ├── db/           # Browser Web Worker DuckDB-Wasm singleton + React Context
+│   └── types/        # Shared DomainConfig & QueryResult contracts
+└── worker/
+    └── index.ts      # Minimal Cloudflare Worker edge entry (no DuckDB imports)
 ```
-
-Preview your build locally:
-
-```bash
-npm run preview
-```
-
-Deploy your project to Cloudflare Workers:
-
-```bash
-npm run build && npm run deploy
-```
-
-Monitor your workers:
-
-```bash
-npx wrangler tail
-```
-
-## Additional Resources
-
-- [Cloudflare Workers Documentation](https://developers.cloudflare.com/workers/)
-- [Vite Documentation](https://vitejs.dev/guide/)
-- [React Documentation](https://reactjs.org/)
-- [Hono Documentation](https://hono.dev/)

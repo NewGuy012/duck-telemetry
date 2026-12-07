@@ -1,4 +1,4 @@
-import { Activity, Database } from "lucide-react";
+import { Database } from "lucide-react";
 import type { EngineStatus } from "../db/useDuckDB";
 import type { DomainId } from "../types/telemetry";
 
@@ -35,12 +35,11 @@ export function WorkbenchHeader({
 		<header className="h-12 shrink-0 border-b border-slate-800/80 bg-slate-950 px-4 flex items-center justify-between gap-4 select-none">
 			{/* Brand & Active Cartridge */}
 			<div className="flex items-center gap-2.5 min-w-0">
-				<div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-800 bg-slate-900/70">
-					<Activity
-						className="h-3.5 w-3.5"
-						style={{ color: activeDomain?.accentColor ?? "#22d3ee" }}
-					/>
-				</div>
+				<img
+					src="/logo.svg"
+					alt="TelemetrySQL logo"
+					className="h-7 w-7 shrink-0 rounded-md"
+				/>
 				<div className="flex items-baseline gap-2 min-w-0">
 					<span className="text-sm font-semibold tracking-tight text-slate-100">
 						TelemetrySQL
