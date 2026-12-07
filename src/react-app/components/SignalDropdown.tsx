@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ListFilter } from "lucide-react";
+import { Check, ChevronDown, ListFilter } from "./icons";
 import type { TraceDef } from "../types/telemetry";
 
 interface SignalDropdownProps {

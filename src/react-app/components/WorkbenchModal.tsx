@@ -11,7 +11,7 @@ import {
 	Sun,
 	Type,
 	X,
-} from "lucide-react";
+} from "./icons";
 import type { EngineStatus } from "../db/useDuckDB";
 import {
 	DEFAULT_WORKBENCH_SETTINGS,

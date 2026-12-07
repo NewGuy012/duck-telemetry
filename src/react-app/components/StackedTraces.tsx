@@ -8,7 +8,7 @@ import {
 	useState,
 	type PointerEvent,
 } from "react";
-import { Activity } from "lucide-react";
+import { Activity } from "./icons";
 import type {
 	FontSizePreset,
 	QueryResult,

@@ -1,12 +1,12 @@
-import type { ComponentType, CSSProperties, ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import { ChevronDown, type IconComponent } from "./icons";
 
 interface CollapsiblePanelProps {
 	as?: "div" | "section";
 	titleId: string;
 	eyebrow: string;
 	title: string;
-	icon: ComponentType<{ className?: string; style?: CSSProperties }>;
+	icon: IconComponent;
 	accentColor: string;
 	isOpen: boolean;
 	onToggleOpen: () => void;

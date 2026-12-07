@@ -5,7 +5,7 @@ import {
 	useState,
 	type KeyboardEvent,
 } from "react";
-import { Check, Copy, Pencil, Play, RotateCcw, Terminal } from "lucide-react";
+import { Check, Copy, Pencil, Play, RotateCcw, Terminal } from "./icons";
 import { getTokenClassName, tokenizeSql } from "../utils/sqlHighlight";
 import { CollapsiblePanel } from "./CollapsiblePanel";
 

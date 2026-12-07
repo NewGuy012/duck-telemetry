@@ -5,7 +5,7 @@ import {
 	type KeyboardEvent,
 	type PointerEvent,
 } from "react";
-import { Hand, RotateCcw, Scan } from "lucide-react";
+import { Hand, RotateCcw, Scan } from "./icons";
 import {
 	clamp,
 	clampSliceWindow,

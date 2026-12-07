@@ -1,4 +1,4 @@
-import { RotateCcw, SlidersHorizontal } from "lucide-react";
+import { RotateCcw, SlidersHorizontal } from "./icons";
 import type { CSSProperties } from "react";
 import type { ControlDef } from "../types/telemetry";
 import { CollapsiblePanel } from "./CollapsiblePanel";

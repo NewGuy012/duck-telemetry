@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import { Activity } from "lucide-react";
+import { Activity } from "../icons";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CollapsiblePanel } from "../CollapsiblePanel";

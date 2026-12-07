@@ -17,7 +17,7 @@ import {
 	X,
 	ZoomIn,
 	ZoomOut,
-} from "lucide-react";
+} from "./icons";
 import type {
 	QueryResult,
 	SpatialConfig,

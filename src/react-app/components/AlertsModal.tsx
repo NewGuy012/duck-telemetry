@@ -8,7 +8,7 @@ import {
 	RotateCcw,
 	ShieldAlert,
 	X,
-} from "lucide-react";
+} from "./icons";
 import type {
 	AlertReport,
 	InsightSeverity,

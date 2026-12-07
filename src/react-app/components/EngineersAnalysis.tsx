@@ -5,7 +5,7 @@ import {
 	Info,
 	RotateCcw,
 	ShieldAlert,
-} from "lucide-react";
+} from "./icons";
 import type {
 	InsightSeverity,
 	KpiTone,

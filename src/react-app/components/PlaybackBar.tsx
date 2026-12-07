@@ -6,7 +6,7 @@ import {
 	type KeyboardEvent,
 	type PointerEvent,
 } from "react";
-import { Pause, Play, Repeat, SkipBack, Square } from "lucide-react";
+import { Pause, Play, Repeat, SkipBack, Square } from "./icons";
 import type { QueryResult } from "../types/telemetry";
 import {
 	formatPlaybackClock,

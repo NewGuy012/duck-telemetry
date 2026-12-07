@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Database, Info, Settings } from "lucide-react";
+import { Check, ChevronDown, Database, Info, Settings } from "./icons";
 import type { EngineStatus } from "../db/useDuckDB";
 import type { DomainId } from "../types/telemetry";
 
