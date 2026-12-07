@@ -7,9 +7,10 @@ import {
 	ShieldAlert,
 } from "lucide-react";
 import type {
-	EngineeringInsight,
 	InsightSeverity,
+	KpiTone,
 	QueryResult,
+	SessionAnalysis,
 } from "../types/telemetry";
 import {
 	FULL_SLICE,
@@ -20,8 +21,12 @@ import {
 } from "../utils/slice";
 import { CollapsiblePanel } from "./CollapsiblePanel";
 
+export type AnalysisScope = "slice" | "full";
+
 interface EngineersAnalysisProps {
-	insights: EngineeringInsight[];
+	analysis: SessionAnalysis;
+	analysisScope: AnalysisScope;
+	onChangeScope: (scope: AnalysisScope) => void;
 	queryResult: QueryResult | null;
 	xColumn: string;
 	xUnit: string;
@@ -33,6 +38,28 @@ interface EngineersAnalysisProps {
 	onChangeSlice: (next: SliceWindow) => void;
 	onHoverIndex: (index: number | null) => void;
 }
+
+const KPI_TONE_STYLE: Record<
+	KpiTone,
+	{ cardClass: string; valueClass: string }
+> = {
+	neutral: {
+		cardClass: "border-slate-800/90 bg-slate-900/55",
+		valueClass: "text-slate-100",
+	},
+	positive: {
+		cardClass: "border-emerald-500/35 bg-emerald-500/10",
+		valueClass: "text-emerald-700 dark:text-emerald-300",
+	},
+	warning: {
+		cardClass: "border-amber-500/35 bg-amber-500/10",
+		valueClass: "text-amber-700 dark:text-amber-300",
+	},
+	critical: {
+		cardClass: "border-rose-500/35 bg-rose-500/10",
+		valueClass: "text-rose-700 dark:text-rose-300",
+	},
+};
 
 const SEVERITY_STYLE: Record<
 	InsightSeverity,
@@ -60,7 +87,9 @@ function formatRangeVal(v: number): string {
 }
 
 export function EngineersAnalysis({
-	insights,
+	analysis,
+	analysisScope,
+	onChangeScope,
 	queryResult,
 	xColumn,
 	xUnit,
@@ -72,6 +101,7 @@ export function EngineersAnalysis({
 	onChangeSlice,
 	onHoverIndex,
 }: EngineersAnalysisProps) {
+	const { kpis, insights } = analysis;
 	const xBounds = useMemo(
 		() =>
 			queryResult
@@ -94,6 +124,34 @@ export function EngineersAnalysis({
 			toggleLabel="engineer's analysis"
 			actions={
 				<>
+					{isOpen && isSliced && (
+						<div
+							role="group"
+							aria-label="Analysis scope"
+							className="inline-flex items-center rounded border border-slate-800 bg-slate-950/80 p-0.5 text-[10px]"
+						>
+							{(
+								[
+									{ id: "slice", label: "Active Slice" },
+									{ id: "full", label: "Full Run" },
+								] as const
+							).map((opt) => (
+								<button
+									key={opt.id}
+									type="button"
+									aria-pressed={analysisScope === opt.id}
+									onClick={() => onChangeScope(opt.id)}
+									className={`rounded px-1.5 py-0.25 font-medium transition-colors cursor-pointer ${
+										analysisScope === opt.id
+											? "bg-slate-800 text-slate-100"
+											: "text-slate-400 hover:text-slate-200"
+									}`}
+								>
+									{opt.label}
+								</button>
+							))}
+						</div>
+					)}
 					<span className="hidden sm:inline-flex rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-400">
 						{insights.length} findings
 					</span>
@@ -112,6 +170,37 @@ export function EngineersAnalysis({
 			}
 		>
 			<div className="flex-1 min-h-0 overflow-y-auto bg-slate-950/40 p-3 flex flex-col gap-2.5">
+				{kpis.length > 0 && (
+					<div
+						aria-label="Telemetry summary KPIs"
+						className="grid grid-cols-2 lg:grid-cols-4 gap-2 shrink-0"
+					>
+						{kpis.map((kpi) => {
+							const toneStyle = KPI_TONE_STYLE[kpi.tone ?? "neutral"];
+							return (
+								<div
+									key={kpi.id}
+									className={`rounded-lg border px-2.5 py-2 flex flex-col gap-0.5 ${toneStyle.cardClass}`}
+								>
+									<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-tight">
+										{kpi.label}
+									</span>
+									<span
+										className={`text-xs sm:text-sm font-mono font-semibold tabular-nums leading-snug ${toneStyle.valueClass}`}
+									>
+										{kpi.value}
+									</span>
+									{kpi.detail && (
+										<span className="text-[10px] font-mono text-slate-400 leading-tight">
+											{kpi.detail}
+										</span>
+									)}
+								</div>
+							);
+						})}
+					</div>
+				)}
+
 				{isLoading && insights.length === 0 ? (
 					<div className="flex-1 flex items-center justify-center py-6">
 						<span className="text-xs font-mono text-slate-400">

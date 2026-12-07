@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDuckDB } from "./db/useDuckDB";
 import { AlertsModal } from "./components/AlertsModal";
 import { ControlBar } from "./components/ControlBar";
-import { EngineersAnalysis } from "./components/EngineersAnalysis";
+import {
+	EngineersAnalysis,
+	type AnalysisScope,
+} from "./components/EngineersAnalysis";
 import { GlassCockpit } from "./components/GlassCockpit";
 import { PlaybackBar, type PlaybackBarHandle } from "./components/PlaybackBar";
 import {
@@ -18,6 +21,7 @@ import { WorkbenchModal, type ModalTab } from "./components/WorkbenchModal";
 import { CARTRIDGES, getCartridgeById } from "./cartridges";
 import {
 	analyzeCartridgeAlerts,
+	analyzeCartridgeSession,
 	getDefaultParams,
 } from "./cartridges/analysisHelpers";
 import { COLORMAP_OPTIONS, type ColormapPreset } from "./utils/colorScales";
@@ -189,6 +193,7 @@ export default function App() {
 	const [hasActiveCursor, setHasActiveCursor] = useState(false);
 	const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
 	const [loopPlayback, setLoopPlayback] = useState(false);
+	const [analysisScope, setAnalysisScope] = useState<AnalysisScope>("slice");
 
 	useEffect(() => {
 		const root = document.documentElement;
@@ -398,11 +403,6 @@ export default function App() {
 			})),
 		[settings.theme],
 	);
-	const insights = useMemo(() => {
-		if (!queryResult || !activeCartridge.analyzeResults) return [];
-		return activeCartridge.analyzeResults(queryResult, params);
-	}, [queryResult, activeCartridge, params]);
-
 	const alertRangeFilter = useMemo(() => {
 		if (!queryResult || !isSliceActive(sliceWindow)) return undefined;
 		const { xMin, xMax } = getAxisBounds(
@@ -411,6 +411,16 @@ export default function App() {
 		);
 		return sliceWindowToRange(sliceWindow, xMin, xMax);
 	}, [queryResult, activeCartridge.xColumn, sliceWindow]);
+
+	const sessionAnalysis = useMemo(() => {
+		if (!queryResult) return { kpis: [], insights: [] };
+		return analyzeCartridgeSession(
+			activeCartridge,
+			queryResult,
+			params,
+			analysisScope === "slice" ? alertRangeFilter : undefined,
+		);
+	}, [queryResult, activeCartridge, params, analysisScope, alertRangeFilter]);
 
 	const alertReport = useMemo(() => {
 		if (!isAlertsModalOpen || !queryResult) return null;
@@ -716,7 +726,9 @@ export default function App() {
 							className={getSectionClass("bottom", panels.analysis, panels.spatial)}
 						>
 							<EngineersAnalysis
-								insights={insights}
+								analysis={sessionAnalysis}
+								analysisScope={analysisScope}
+								onChangeScope={setAnalysisScope}
 								queryResult={queryResult}
 								xColumn={activeCartridge.xColumn}
 								xUnit={activeCartridge.xUnit}
