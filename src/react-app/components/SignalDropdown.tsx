@@ -37,60 +37,39 @@ export function SignalDropdown({
 				onClick={() => setIsOpen((o) => !o)}
 				aria-haspopup="menu"
 				aria-expanded={isOpen}
-				className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-600 hover:text-slate-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60"
+				className="inline-flex items-center gap-1.5 rounded-xs border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-[11px] font-mono uppercase tracking-wider text-slate-200 hover:border-slate-600 hover:text-slate-50 transition-colors cursor-pointer"
 			>
-				<ListFilter className="h-3.5 w-3.5 text-slate-400" />
+				<ListFilter className="h-3 w-3 text-slate-400" />
 				<span>Signals</span>
-				<span
-					className="rounded px-1.5 py-0.25 text-[10px] font-mono tabular-nums"
-					style={{
-						backgroundColor: `${accentColor}1c`,
-						color: accentColor,
-					}}
-				>
+				<span className="rounded-xs px-1 py-0.25 text-[10px] tabular-nums" style={{ backgroundColor: `${accentColor}1c`, color: accentColor }}>
 					{visibleCount}/{traces.length}
 				</span>
-				<ChevronDown
-					className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${
-						isOpen ? "rotate-180" : ""
-					}`}
-				/>
+				<ChevronDown className={`h-3 w-3 text-slate-400 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`} />
 			</button>
 
 			{isOpen && (
 				<div
 					role="menu"
 					aria-label="Select telemetry signals"
-					className="absolute right-0 mt-1.5 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700/90 bg-slate-950/95 backdrop-blur-md shadow-2xl z-40 overflow-hidden"
+					className="absolute right-0 mt-1 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xs border border-slate-700 bg-slate-950 shadow-2xl z-40 overflow-hidden"
 				>
-					<div className="border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2 bg-slate-900/70">
-						<span className="text-[11px] font-semibold text-slate-200">
-							Select Signals
-						</span>
-						<div className="flex items-center gap-1.5">
-							<button
-								type="button"
-								onClick={onSelectDefaults}
-								className="rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors cursor-pointer"
-							>
-								Main Only
+					<div className="border-b border-slate-800 px-3 py-1.5 flex items-center justify-between gap-2 bg-slate-900">
+						<span className="text-[10px] font-mono uppercase tracking-[0.14em] text-slate-400">Channels</span>
+						<div className="flex items-center gap-1">
+							<button type="button" onClick={onSelectDefaults} className="rounded-xs border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] font-mono text-slate-300 hover:bg-slate-800 cursor-pointer">
+								Main
 							</button>
-							<button
-								type="button"
-								onClick={onSelectAll}
-								className="rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors cursor-pointer"
-							>
+							<button type="button" onClick={onSelectAll} className="rounded-xs border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] font-mono text-slate-300 hover:bg-slate-800 cursor-pointer">
 								All ({traces.length})
 							</button>
 						</div>
 					</div>
 
-					<div className="max-h-72 overflow-y-auto p-1.5 flex flex-col gap-0.5">
+					<div className="max-h-72 overflow-y-auto p-1 flex flex-col gap-0.5">
 						{traces.map((trace) => {
 							const checked = selectedSet.has(trace.column);
-							const isMain = trace.defaultVisible !== false;
-							const inQuery =
-								!availableColumns || availableColumns.has(trace.column);
+							const isMain = trace.defaultVisible !== false && !trace.isDerived;
+							const inQuery = !availableColumns || availableColumns.has(trace.column);
 
 							return (
 								<button
@@ -99,44 +78,27 @@ export function SignalDropdown({
 									role="menuitemcheckbox"
 									aria-checked={checked}
 									onClick={() => onToggleColumn(trace.column)}
-									className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-										checked
-											? "bg-slate-900/90 text-slate-100 hover:bg-slate-800/80"
-											: "text-slate-400 hover:bg-slate-900/60 hover:text-slate-200"
+									className={`w-full flex items-center justify-between gap-2 rounded-xs px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+										checked ? "bg-slate-900 text-slate-100 hover:bg-slate-800/80" : "text-slate-400 hover:bg-slate-900/60 hover:text-slate-200"
 									}`}
 								>
 									<span className="flex items-center gap-2 min-w-0">
-										<span
-											className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-												checked
-													? "border-cyan-500/70 bg-cyan-500/20 text-cyan-700 dark:text-cyan-300"
-													: "border-slate-700 bg-slate-950 text-transparent"
-											}`}
-										>
-											<Check className="h-3 w-3" />
+										<span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-xs border ${checked ? "border-sky-400/70 bg-sky-400/20 text-sky-300" : "border-slate-700 bg-slate-950 text-transparent"}`}>
+											<Check className="h-2.5 w-2.5" />
 										</span>
-										<span
-											className="h-2 w-2 rounded-full shrink-0"
-											style={{ backgroundColor: trace.color }}
-										/>
+										<span className="h-2 w-2 rounded-xs shrink-0" style={{ backgroundColor: trace.color }} />
 										<span className="truncate font-medium">{trace.label}</span>
-										{trace.unit && (
-											<span className="text-[10px] font-mono text-slate-500 shrink-0">
-												({trace.unit})
-											</span>
-										)}
+										{trace.unit && <span className="text-[10px] font-mono text-slate-500 shrink-0">({trace.unit})</span>}
 									</span>
-
 									<span className="flex items-center gap-1 shrink-0">
+										{trace.isDerived && (
+											<span className="rounded-xs border border-sky-400/40 bg-sky-400/15 px-1 text-[9px] font-mono text-sky-300">SQL</span>
+										)}
 										{!inQuery && (
-											<span className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.25 text-[9px] font-mono text-amber-700 dark:text-amber-300">
-												missing
-											</span>
+											<span className="rounded-xs border border-amber-500/35 bg-amber-500/10 px-1 text-[9px] font-mono text-amber-300">missing</span>
 										)}
 										{isMain && (
-											<span className="rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.25 text-[9px] font-mono text-slate-400">
-												Main
-											</span>
+											<span className="rounded-xs border border-slate-800 bg-slate-950 px-1 text-[9px] font-mono text-slate-400">MAIN</span>
 										)}
 									</span>
 								</button>

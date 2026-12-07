@@ -4,21 +4,36 @@
 @layer base {
 	:root {
 		color-scheme: dark;
+		--font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+		--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+		/* SpaceX Mission Control Obsidian palette */
+		--color-slate-950: #000000;
+		--color-slate-900: #07090e;
+		--color-slate-800: #181d27;
+		--color-slate-700: #293140;
+		--color-slate-600: #4b5566;
+		--color-slate-500: #6c7789;
+		--color-slate-400: #939eae;
+		--color-slate-300: #c7d0dc;
+		--color-slate-200: #e2e8f0;
+		--color-slate-100: #f4f7fb;
+		--color-slate-50: #ffffff;
 	}
 
 	:root.light {
 		color-scheme: light;
-		--color-slate-950: #f1f5f9;
+		/* Cleanroom Light telemetry palette */
+		--color-slate-950: #f3f5f8;
 		--color-slate-900: #ffffff;
-		--color-slate-800: #cbd5e1;
-		--color-slate-700: #94a3b8;
-		--color-slate-600: #64748b;
-		--color-slate-500: #64748b;
-		--color-slate-400: #475569;
-		--color-slate-300: #334155;
-		--color-slate-200: #1e293b;
-		--color-slate-100: #0f172a;
-		--color-slate-50: #020617;
+		--color-slate-800: #d5dce6;
+		--color-slate-700: #aeb9c9;
+		--color-slate-600: #647084;
+		--color-slate-500: #5a667a;
+		--color-slate-400: #475366;
+		--color-slate-300: #2b3545;
+		--color-slate-200: #171e2b;
+		--color-slate-100: #090d14;
+		--color-slate-50: #000000;
 	}
 
 	html,
@@ -26,8 +41,16 @@
 	#root {
 		min-height: 100%;
 		margin: 0;
+		font-family: var(--font-sans);
 		background-color: var(--color-slate-950);
 		color: var(--color-slate-100);
+	}
+
+	code,
+	pre,
+	.font-mono {
+		font-family: var(--font-mono);
+		font-variant-numeric: tabular-nums;
 	}
 
 	select option {
@@ -36,10 +59,9 @@
 	}
 }
 
-/* Minimalistic scrollbars */
 ::-webkit-scrollbar {
-	width: 6px;
-	height: 6px;
+	width: 5px;
+	height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -47,21 +69,21 @@
 }
 
 ::-webkit-scrollbar-thumb {
-	background: rgba(148, 163, 184, 0.28);
-	border-radius: 9999px;
+	background: rgba(148, 163, 184, 0.25);
+	border-radius: 1px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
 	background: rgba(148, 163, 184, 0.45);
 }
 
-/* Slim range input styling */
+/* Precision instrument slider rail */
 input[type="range"].telemetry-slider {
 	-webkit-appearance: none;
 	appearance: none;
-	height: 4px;
-	border-radius: 9999px;
-	background: rgba(100, 116, 139, 0.45);
+	height: 2px;
+	border-radius: 1px;
+	background: var(--color-slate-700);
 	outline: none;
 	cursor: pointer;
 }
@@ -69,36 +91,34 @@ input[type="range"].telemetry-slider {
 input[type="range"].telemetry-slider::-webkit-slider-thumb {
 	-webkit-appearance: none;
 	appearance: none;
-	width: 12px;
-	height: 12px;
-	border-radius: 9999px;
-	background: var(--slider-accent, #22d3ee);
-	border: 2px solid var(--color-slate-950);
-	box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.35);
-	transition: transform 0.12s ease;
+	width: 8px;
+	height: 14px;
+	border-radius: 1px;
+	background: var(--slider-accent, #38bdf8);
+	border: 1px solid var(--color-slate-950);
+	transition: transform 0.1s ease;
 }
 
 input[type="range"].telemetry-slider::-webkit-slider-thumb:hover {
-	transform: scale(1.15);
+	transform: scaleY(1.15);
 }
 
 input[type="range"].telemetry-slider:focus-visible::-webkit-slider-thumb {
-	box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.35);
+	box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
 }
 
 input[type="range"].telemetry-slider::-moz-range-thumb {
-	width: 12px;
-	height: 12px;
-	border-radius: 9999px;
-	background: var(--slider-accent, #22d3ee);
-	border: 2px solid var(--color-slate-950);
-	box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.35);
+	width: 8px;
+	height: 14px;
+	border-radius: 1px;
+	background: var(--slider-accent, #38bdf8);
+	border: 1px solid var(--color-slate-950);
 }
 
 @keyframes telemetry-flash {
 	0% {
-		background-color: rgba(16, 185, 129, 0.22);
-		color: rgb(16, 185, 129);
+		background-color: rgba(56, 189, 248, 0.22);
+		color: rgb(56, 189, 248);
 	}
 	100% {
 		background-color: transparent;
@@ -107,5 +127,5 @@ input[type="range"].telemetry-slider::-moz-range-thumb {
 }
 
 .timing-flash {
-	animation: telemetry-flash 380ms ease-out;
+	animation: telemetry-flash 360ms ease-out;
 }
