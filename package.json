@@ -1,20 +1,9 @@
 {
 	"name": "duck-telemetry",
 	"description": "TelemetrySQL — Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm",
-	"cloudflare": {
-		"label": "Vite React Template",
-		"products": [
-			"Workers"
-		],
-		"categories": [],
-		"preview_icon_url": "https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/532a5378-9717-4964-385b-5fafd2160200/public",
-		"preview_image_url": "https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/ec7f4be5-d1d6-4e94-0851-126341745400/preview",
-		"publish": true
-	},
 	"dependencies": {
-		"@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
+		"@duckdb/duckdb-wasm": "1.33.1-dev128.0",
 		"echarts": "^6.1.0",
-		"hono": "^4.13.23",
 		"lucide-react": "^1.88.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1"
@@ -24,7 +13,6 @@
 		"@eslint/js": "^10.0.1",
 		"@tailwindcss/vite": "^4.3.5",
 		"@types/bun": "^1.4.5",
-		"@types/node": "^26.6.11",
 		"@types/react": "^19.3.3",
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.3.1",
