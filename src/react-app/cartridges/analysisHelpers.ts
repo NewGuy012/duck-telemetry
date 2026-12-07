@@ -1,35 +1,32 @@
-import type {
-	AlertCategorySummary,
-	AlertReport,
-	ControlDef,
-	DomainConfig,
-	InsightSeverity,
-	QueryResult,
-	SessionAnalysis,
-	TelemetryAlert,
-	TelemetryColumn,
-	XRangeFilter,
+import {
+	SEVERITY_ORDER,
+	type AlertCategorySummary,
+	type AlertReport,
+	type ControlDef,
+	type DomainConfig,
+	type QueryResult,
+	type SessionAnalysis,
+	type TelemetryAlert,
+	type TelemetryColumn,
+	type XRangeFilter,
 } from "../types/telemetry";
-import { clamp, getAxisBounds } from "../utils/slice";
+import {
+	clamp,
+	countFlaggedRows,
+	formatAxisRange,
+	getAxisBounds,
+} from "../utils/slice";
 
-export type MetricMode = "max" | "min" | "maxAbs";
+type MetricMode = "max" | "min" | "maxAbs";
 
-export interface ExtremeWindowResult {
+interface ExtremeWindowResult {
 	peakIndex: number;
 	peakValue: number;
 	startX: number;
 	endX: number;
 }
 
-export interface FlagClusterResult {
-	startX: number;
-	endX: number;
-	peakIndex: number;
-	peakValue: number;
-	pointCount: number;
-}
-
-export interface FlagEpisode {
+interface FlagEpisode {
 	rawStartX: number;
 	rawEndX: number;
 	startX: number;
@@ -40,7 +37,7 @@ export interface FlagEpisode {
 	indices: number[];
 }
 
-export interface ColumnEpisodeStats {
+interface ColumnEpisodeStats {
 	count: number;
 	min: number;
 	max: number;
@@ -49,7 +46,7 @@ export interface ColumnEpisodeStats {
 	last: number;
 }
 
-export interface SlopeWindowResult {
+interface SlopeWindowResult {
 	peakIndex: number;
 	slopePerX: number;
 	deltaY: number;
@@ -70,13 +67,80 @@ function scoreMetric(val: number, mode: MetricMode): number {
 	return mode === "max" ? val : mode === "min" ? -val : Math.abs(val);
 }
 
+function forEachAxisRow(
+	xArr: TelemetryColumn | undefined,
+	rowCount: number,
+	rangeFilter: XRangeFilter | undefined,
+	fn: (index: number, xv: number) => void,
+): void {
+	if (!xArr || rowCount <= 0) return;
+	const len = Math.min(rowCount, xArr.length);
+	for (let i = 0; i < len; i++) {
+		const xv = Number(xArr[i]);
+		if (!Number.isFinite(xv)) continue;
+		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
+			continue;
+		}
+		fn(i, xv);
+	}
+}
+
+function accumulateStats(
+	col: TelemetryColumn | undefined,
+	iterate: (visit: (index: number) => void) => void,
+): ColumnEpisodeStats | null {
+	if (!col) return null;
+	let count = 0;
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	let sum = 0;
+	let first = Number.NaN;
+	let last = Number.NaN;
+
+	iterate((idx) => {
+		const v = Number(col[idx]);
+		if (!Number.isFinite(v)) return;
+		if (count === 0) first = v;
+		last = v;
+		if (v < min) min = v;
+		if (v > max) max = v;
+		sum += v;
+		count++;
+	});
+
+	return count === 0 ? null : { count, min, max, avg: sum / count, first, last };
+}
+
+function tallyDominantString(
+	col: TelemetryColumn | undefined,
+	iterate: (visit: (index: number) => void) => void,
+): string | null {
+	if (!col) return null;
+	const counts = new Map<string, number>();
+	let bestLabel: string | null = null;
+	let bestCount = 0;
+	iterate((idx) => {
+		const raw = col[idx];
+		if (raw === undefined || raw === null) return;
+		const str = String(raw).trim();
+		if (!str) return;
+		const next = (counts.get(str) ?? 0) + 1;
+		counts.set(str, next);
+		if (next > bestCount) {
+			bestCount = next;
+			bestLabel = str;
+		}
+	});
+	return bestLabel;
+}
+
 export function getDefaultParams(controls: ControlDef[]): Record<string, number> {
 	const out: Record<string, number> = {};
 	for (const c of controls) out[c.id] = c.defaultValue;
 	return out;
 }
 
-/** Clamps cartridge slider values to finite, step-aligned control bounds before SQL interpolation. */
+/** Clamps cartridge slider values to finite, step-precision control bounds before SQL interpolation. */
 export function resolveParams(
 	controls: ControlDef[],
 	params: Record<string, number>,
@@ -105,7 +169,6 @@ export function formatMetricSuffix(
 	return Number.isFinite(num) ? ` · ${format(num)}` : "";
 }
 
-/** Finds the global extremum within optional axis bounds and returns a padded slice window. */
 export function findExtremeWindow(
 	xArr: TelemetryColumn | undefined,
 	metricArr: TelemetryColumn | undefined,
@@ -116,29 +179,25 @@ export function findExtremeWindow(
 	sliceFilter?: XRangeFilter,
 ): ExtremeWindowResult | null {
 	if (!xArr || !metricArr || rowCount <= 0) return null;
-	const { xMin, xMax } = getAxisBounds(xArr, rowCount);
+	const len = Math.min(rowCount, xArr.length, metricArr.length);
+	const { xMin, xMax } = getAxisBounds(xArr, len);
 
 	let bestIdx = -1;
 	let bestScore = Number.NEGATIVE_INFINITY;
 	let bestVal = 0;
 
-	for (let i = 0; i < rowCount; i++) {
-		const xv = Number(xArr[i]);
+	forEachAxisRow(xArr, len, sliceFilter, (i, xv) => {
+		if (rangeFilter?.minX !== undefined && xv < rangeFilter.minX) return;
+		if (rangeFilter?.maxX !== undefined && xv > rangeFilter.maxX) return;
 		const mv = Number(metricArr[i]);
-		if (!Number.isFinite(xv) || !Number.isFinite(mv)) continue;
-		if (rangeFilter?.minX !== undefined && xv < rangeFilter.minX) continue;
-		if (rangeFilter?.maxX !== undefined && xv > rangeFilter.maxX) continue;
-		if (sliceFilter && (xv < sliceFilter.startVal || xv > sliceFilter.endVal)) {
-			continue;
-		}
-
+		if (!Number.isFinite(mv)) return;
 		const score = scoreMetric(mv, mode);
 		if (score > bestScore) {
 			bestScore = score;
 			bestIdx = i;
 			bestVal = mv;
 		}
-	}
+	});
 
 	if (bestIdx < 0) return null;
 	const peakX = Number(xArr[bestIdx]);
@@ -152,41 +211,7 @@ export function findExtremeWindow(
 	};
 }
 
-export function formatAxisValue(v: number): string {
-	return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
-}
-
-export function formatAxisRange(startX: number, endX: number, unit: string): string {
-	const s = formatAxisValue(startX);
-	const e = formatAxisValue(endX);
-	const suffix = unit ? ` ${unit}` : "";
-	return s === e ? `${s}${suffix}` : `${s}–${e}${suffix}`;
-}
-
-export function countFlaggedRows(
-	flagArr: TelemetryColumn | undefined,
-	xArr: TelemetryColumn | undefined,
-	rowCount: number,
-	rangeFilter?: XRangeFilter,
-): number {
-	if (!flagArr || rowCount <= 0) return 0;
-	const len = Math.min(rowCount, flagArr.length);
-	let count = 0;
-	for (let i = 0; i < len; i++) {
-		if (Number(flagArr[i]) < 1) continue;
-		if (rangeFilter && xArr) {
-			const xv = Number(xArr[i]);
-			if (xv < rangeFilter.startVal || xv > rangeFilter.endVal) continue;
-		}
-		count++;
-	}
-	return count;
-}
-
-/**
- * Groups nearby rows matching `predicate` into episodes with exact sample indices,
- * supporting optional axis range slicing and out-of-order custom SQL results.
- */
+/** Groups nearby matching rows into episodes, supporting axis slicing and unsorted SQL rows. */
 export function collectConditionEpisodes(
 	xArr: TelemetryColumn | undefined,
 	predicate: (index: number) => boolean,
@@ -205,17 +230,12 @@ export function collectConditionEpisodes(
 	let prevX = Number.NEGATIVE_INFINITY;
 	let isSorted = true;
 
-	for (let i = 0; i < len; i++) {
-		if (!predicate(i)) continue;
-		const xv = Number(xArr[i]);
-		if (!Number.isFinite(xv)) continue;
-		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
-			continue;
-		}
+	forEachAxisRow(xArr, len, rangeFilter, (i, xv) => {
+		if (!predicate(i)) return;
 		if (xv < prevX) isSorted = false;
 		prevX = xv;
 		matchedIndices.push(i);
-	}
+	});
 
 	if (matchedIndices.length === 0) return [];
 	if (!isSorted) {
@@ -230,7 +250,6 @@ export function collectConditionEpisodes(
 		peakScore: number;
 		indices: number[];
 	}> = [];
-
 	let active: (typeof rawClusters)[number] | null = null;
 
 	for (const i of matchedIndices) {
@@ -259,7 +278,6 @@ export function collectConditionEpisodes(
 			}
 		}
 	}
-
 	if (active) rawClusters.push(active);
 
 	const boundMin = rangeFilter ? Math.max(xMin, rangeFilter.startVal) : xMin;
@@ -279,10 +297,6 @@ export function collectConditionEpisodes(
 		}));
 }
 
-/**
- * Groups nearby flagged rows (`flag >= 1`) into episodes with exact sample indices,
- * supporting optional axis range slicing and out-of-order custom SQL results.
- */
 export function collectFlagEpisodes(
 	xArr: TelemetryColumn | undefined,
 	flagArr: TelemetryColumn | undefined,
@@ -294,12 +308,11 @@ export function collectFlagEpisodes(
 	rangeFilter?: XRangeFilter,
 ): FlagEpisode[] {
 	if (!flagArr || rowCount <= 0) return [];
-	const len = Math.min(rowCount, flagArr.length);
 	return collectConditionEpisodes(
 		xArr,
 		(i) => Number(flagArr[i]) >= 1,
 		metricArr,
-		len,
+		Math.min(rowCount, flagArr.length),
 		mergeGapX,
 		padX,
 		metricMode,
@@ -307,60 +320,28 @@ export function collectFlagEpisodes(
 	);
 }
 
-/** Groups nearby flagged rows (`flag >= 1`) and sorts clusters by peak metric magnitude descending. */
-export function findFlagClusters(
-	xArr: TelemetryColumn | undefined,
-	flagArr: TelemetryColumn | undefined,
-	metricArr: TelemetryColumn | undefined,
-	rowCount: number,
-	mergeGapX: number,
-	padX: number,
-	metricMode: MetricMode = "max",
-	rangeFilter?: XRangeFilter,
-): FlagClusterResult[] {
-	return collectFlagEpisodes(
-		xArr,
-		flagArr,
-		metricArr,
-		rowCount,
-		mergeGapX,
-		padX,
-		metricMode,
-		rangeFilter,
-	).map(({ startX, endX, peakIndex, peakValue, pointCount }) => ({
-		startX,
-		endX,
-		peakIndex,
-		peakValue,
-		pointCount,
-	}));
-}
-
 export function computeEpisodeStats(
 	col: TelemetryColumn | undefined,
 	indices: number[],
 ): ColumnEpisodeStats | null {
-	if (!col || indices.length === 0) return null;
-	let count = 0;
-	let min = Number.POSITIVE_INFINITY;
-	let max = Number.NEGATIVE_INFINITY;
-	let sum = 0;
-	let first = Number.NaN;
-	let last = Number.NaN;
+	if (indices.length === 0) return null;
+	return accumulateStats(col, (visit) => {
+		for (const idx of indices) visit(idx);
+	});
+}
 
-	for (const idx of indices) {
-		const v = Number(col[idx]);
-		if (!Number.isFinite(v)) continue;
-		if (count === 0) first = v;
-		last = v;
-		if (v < min) min = v;
-		if (v > max) max = v;
-		sum += v;
-		count++;
-	}
-
-	if (count === 0) return null;
-	return { count, min, max, avg: sum / count, first, last };
+export function computeAxisRangeStats(
+	col: TelemetryColumn | undefined,
+	xArr: TelemetryColumn | undefined,
+	rowCount: number,
+	rangeFilter?: XRangeFilter,
+): ColumnEpisodeStats | null {
+	if (!col || !xArr || rowCount <= 0) return null;
+	return accumulateStats(col, (visit) =>
+		forEachAxisRow(xArr, Math.min(rowCount, col.length), rangeFilter, (i) =>
+			visit(i),
+		),
+	);
 }
 
 export function countMatchingInEpisode(
@@ -374,34 +355,171 @@ export function countMatchingInEpisode(
 	return count;
 }
 
+export function findPeakIndex(
+	indices: number[],
+	scoreFn: (index: number) => number,
+	fallbackIndex: number,
+): number {
+	let bestIdx = fallbackIndex;
+	let bestScore = Number.NEGATIVE_INFINITY;
+	for (const idx of indices) {
+		const score = scoreFn(idx);
+		if (Number.isFinite(score) && score > bestScore) {
+			bestScore = score;
+			bestIdx = idx;
+		}
+	}
+	return bestIdx;
+}
+
 export function getDominantStringValue(
 	col: TelemetryColumn | undefined,
 	indices: number[],
 ): string | null {
-	if (!col || indices.length === 0) return null;
-	const counts = new Map<string, number>();
-	let bestLabel: string | null = null;
-	let bestCount = 0;
-	for (const idx of indices) {
-		const raw = col[idx];
-		if (raw === undefined || raw === null) continue;
-		const str = String(raw).trim();
-		if (!str) continue;
-		const next = (counts.get(str) ?? 0) + 1;
-		counts.set(str, next);
-		if (next > bestCount) {
-			bestCount = next;
-			bestLabel = str;
-		}
-	}
-	return bestLabel;
+	if (indices.length === 0) return null;
+	return tallyDominantString(col, (visit) => {
+		for (const idx of indices) visit(idx);
+	});
 }
 
-const SEVERITY_ORDER: Record<InsightSeverity, number> = {
-	critical: 0,
-	warning: 1,
-	info: 2,
-};
+export function getDominantStringInRange(
+	col: TelemetryColumn | undefined,
+	xArr: TelemetryColumn | undefined,
+	rowCount: number,
+	rangeFilter?: XRangeFilter,
+): string | null {
+	if (!col || !xArr || rowCount <= 0) return null;
+	return tallyDominantString(col, (visit) =>
+		forEachAxisRow(xArr, Math.min(rowCount, col.length), rangeFilter, (i) =>
+			visit(i),
+		),
+	);
+}
+
+export function countAxisMatches(
+	xArr: TelemetryColumn | undefined,
+	rowCount: number,
+	predicate: (index: number) => boolean,
+	rangeFilter?: XRangeFilter,
+): { matched: number; total: number } {
+	let matched = 0;
+	let total = 0;
+	forEachAxisRow(xArr, rowCount, rangeFilter, (i) => {
+		total++;
+		if (predicate(i)) matched++;
+	});
+	return { matched, total };
+}
+
+export function integrateTrapezoid(
+	xArr: TelemetryColumn | undefined,
+	yArr: TelemetryColumn | undefined,
+	rowCount: number,
+	scaleFactor: number,
+	rangeFilter?: XRangeFilter,
+): number | null {
+	if (!xArr || !yArr || rowCount <= 1) return null;
+	const len = Math.min(rowCount, xArr.length, yArr.length);
+	let area = 0;
+	let prevX = Number.NaN;
+	let prevY = Number.NaN;
+	let segments = 0;
+
+	forEachAxisRow(xArr, len, rangeFilter, (i, xv) => {
+		const yv = Number(yArr[i]);
+		if (!Number.isFinite(yv)) return;
+		if (Number.isFinite(prevX) && Number.isFinite(prevY) && xv >= prevX) {
+			area += (prevY + yv) * 0.5 * (xv - prevX);
+			segments++;
+		}
+		prevX = xv;
+		prevY = yv;
+	});
+
+	return segments > 0 ? area * scaleFactor : null;
+}
+
+export function findMaxSlopeWindow(
+	xArr: TelemetryColumn | undefined,
+	yArr: TelemetryColumn | undefined,
+	rowCount: number,
+	windowSpanX: number,
+	mode: MetricMode,
+	padX: number,
+	rangeFilter?: XRangeFilter,
+): SlopeWindowResult | null {
+	if (!xArr || !yArr || rowCount < 2) return null;
+	const len = Math.min(rowCount, xArr.length, yArr.length);
+	const { xMin, xMax } = getAxisBounds(xArr, len);
+
+	const indices: number[] = [];
+	forEachAxisRow(xArr, len, rangeFilter, (i) => {
+		if (Number.isFinite(Number(yArr[i]))) indices.push(i);
+	});
+	if (indices.length < 2) return null;
+
+	const boundMin = rangeFilter ? Math.max(xMin, rangeFilter.startVal) : xMin;
+	const boundMax = rangeFilter ? Math.min(xMax, rangeFilter.endVal) : xMax;
+	let bestScore = Number.NEGATIVE_INFINITY;
+	let bestResult: SlopeWindowResult | null = null;
+	let left = 0;
+
+	for (let right = 1; right < indices.length; right++) {
+		const rIdx = indices[right];
+		const rx = Number(xArr[rIdx]);
+		while (left + 1 < right && rx - Number(xArr[indices[left + 1]]) >= windowSpanX) {
+			left++;
+		}
+		const lIdx = indices[left];
+		const lx = Number(xArr[lIdx]);
+		const dx = rx - lx;
+		if (dx < windowSpanX * 0.5 || dx <= 1e-6) continue;
+
+		const dy = Number(yArr[rIdx]) - Number(yArr[lIdx]);
+		const slope = dy / dx;
+		const score = scoreMetric(slope, mode);
+		if (score > bestScore) {
+			bestScore = score;
+			bestResult = {
+				peakIndex: indices[Math.floor((left + right) / 2)],
+				slopePerX: slope,
+				deltaY: dy,
+				deltaX: dx,
+				startX: Math.max(boundMin, lx - padX),
+				endX: Math.min(boundMax, rx + padX),
+			};
+		}
+	}
+
+	return bestResult;
+}
+
+export function buildEpisodeAlert(
+	ep: FlagEpisode,
+	categoryDefs: Record<string, AlertCategoryDef>,
+	fields: Omit<
+		TelemetryAlert,
+		| "categoryLabel"
+		| "pointCount"
+		| "startX"
+		| "endX"
+		| "focusStartX"
+		| "focusEndX"
+		| "peakIndex"
+	> & { peakIndex?: number },
+): TelemetryAlert {
+	const { peakIndex = ep.peakIndex, ...rest } = fields;
+	return {
+		...rest,
+		categoryLabel: categoryDefs[fields.categoryId].label,
+		pointCount: ep.pointCount,
+		startX: ep.rawStartX,
+		endX: ep.rawEndX,
+		focusStartX: ep.startX,
+		focusEndX: ep.endX,
+		peakIndex,
+	};
+}
 
 export function assembleAlertReport(
 	title: string,
@@ -414,13 +532,8 @@ export function assembleAlertReport(
 	const presentIds = new Set(alerts.map((a) => a.categoryId));
 
 	const categories: AlertCategorySummary[] = [];
-	for (const id of categoryOrder) {
+	for (const id of new Set([...categoryOrder, ...presentIds])) {
 		if (!presentIds.has(id)) continue;
-		const def = categoryDefs[id];
-		if (def) categories.push({ id, ...def });
-	}
-	for (const id of presentIds) {
-		if (categoryOrder.includes(id)) continue;
 		const def = categoryDefs[id];
 		if (def) categories.push({ id, ...def });
 	}
@@ -441,7 +554,7 @@ export function assembleAlertReport(
 	};
 }
 
-export function buildFallbackAlertReport(
+function buildFallbackAlertReport(
 	cartridge: DomainConfig,
 	result: QueryResult,
 	rangeFilter?: XRangeFilter,
@@ -523,180 +636,26 @@ export function buildFallbackAlertReport(
 		rangeFilter,
 	);
 
-	const alerts: TelemetryAlert[] = episodes.map((ep, idx) => ({
-		id: `fallback-${idx}`,
-		categoryId: catId,
-		categoryLabel: catDef.label,
-		title: `Flagged Segment #${idx + 1}`,
-		severity: "warning",
-		pointCount: ep.pointCount,
-		startX: ep.rawStartX,
-		endX: ep.rawEndX,
-		focusStartX: ep.startX,
-		focusEndX: ep.endX,
-		peakIndex: ep.peakIndex,
-		metricBadge: `${ep.pointCount.toLocaleString()} pts`,
-		thresholdLabel: `${flagCol} = 1`,
-		telemetryFacts: [
-			{ label: "Range", value: formatAxisRange(ep.rawStartX, ep.rawEndX, cartridge.xUnit) },
-			{ label: "Samples", value: ep.pointCount.toLocaleString() },
-		],
-		explanation: `Grouped ${ep.pointCount.toLocaleString()} contiguous or nearby ${flagLabel} (${flagCol} = 1) across ${formatAxisRange(ep.rawStartX, ep.rawEndX, cartridge.xUnit)}.`,
-		cause: "Active SQL condition flagged these samples above the configured threshold.",
-		recommendation: "Focus on this segment in the map and trace view or restore default SQL columns for deeper metric diagnosis.",
-	}));
+	const alerts = episodes.map((ep, idx) => {
+		const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, cartridge.xUnit);
+		return buildEpisodeAlert(ep, { [catId]: catDef }, {
+			id: `fallback-${idx}`,
+			categoryId: catId,
+			title: `Flagged Segment #${idx + 1}`,
+			severity: "warning",
+			metricBadge: `${ep.pointCount.toLocaleString()} pts`,
+			thresholdLabel: `${flagCol} = 1`,
+			telemetryFacts: [
+				{ label: "Range", value: rangeText },
+				{ label: "Samples", value: ep.pointCount.toLocaleString() },
+			],
+			explanation: `Grouped ${ep.pointCount.toLocaleString()} contiguous or nearby ${flagLabel} (${flagCol} = 1) across ${rangeText}.`,
+			cause: "Active SQL condition flagged these samples above the configured threshold.",
+			recommendation: "Focus on this segment in the map and trace view or restore default SQL columns for deeper metric diagnosis.",
+		});
+	});
 
 	return assembleAlertReport(title, `Flag column ${flagCol} = 1`, { [catId]: catDef }, [catId], alerts);
-}
-
-export function computeAxisRangeStats(
-	col: TelemetryColumn | undefined,
-	xArr: TelemetryColumn | undefined,
-	rowCount: number,
-	rangeFilter?: XRangeFilter,
-): ColumnEpisodeStats | null {
-	if (!col || !xArr || rowCount <= 0) return null;
-	const len = Math.min(rowCount, col.length, xArr.length);
-	let count = 0;
-	let min = Number.POSITIVE_INFINITY;
-	let max = Number.NEGATIVE_INFINITY;
-	let sum = 0;
-	let first = Number.NaN;
-	let last = Number.NaN;
-
-	for (let i = 0; i < len; i++) {
-		const xv = Number(xArr[i]);
-		if (!Number.isFinite(xv)) continue;
-		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
-			continue;
-		}
-		const v = Number(col[i]);
-		if (!Number.isFinite(v)) continue;
-		if (count === 0) first = v;
-		last = v;
-		if (v < min) min = v;
-		if (v > max) max = v;
-		sum += v;
-		count++;
-	}
-
-	return count === 0 ? null : { count, min, max, avg: sum / count, first, last };
-}
-
-export function countAxisMatches(
-	xArr: TelemetryColumn | undefined,
-	rowCount: number,
-	predicate: (index: number) => boolean,
-	rangeFilter?: XRangeFilter,
-): { matched: number; total: number } {
-	if (!xArr || rowCount <= 0) return { matched: 0, total: 0 };
-	const len = Math.min(rowCount, xArr.length);
-	let matched = 0;
-	let total = 0;
-	for (let i = 0; i < len; i++) {
-		const xv = Number(xArr[i]);
-		if (!Number.isFinite(xv)) continue;
-		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
-			continue;
-		}
-		total++;
-		if (predicate(i)) matched++;
-	}
-	return { matched, total };
-}
-
-export function integrateTrapezoid(
-	xArr: TelemetryColumn | undefined,
-	yArr: TelemetryColumn | undefined,
-	rowCount: number,
-	scaleFactor: number,
-	rangeFilter?: XRangeFilter,
-): number | null {
-	if (!xArr || !yArr || rowCount <= 1) return null;
-	const len = Math.min(rowCount, xArr.length, yArr.length);
-	let area = 0;
-	let prevX = Number.NaN;
-	let prevY = Number.NaN;
-	let segments = 0;
-
-	for (let i = 0; i < len; i++) {
-		const xv = Number(xArr[i]);
-		const yv = Number(yArr[i]);
-		if (!Number.isFinite(xv) || !Number.isFinite(yv)) continue;
-		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
-			continue;
-		}
-		if (Number.isFinite(prevX) && Number.isFinite(prevY) && xv >= prevX) {
-			area += ((prevY + yv) * 0.5) * (xv - prevX);
-			segments++;
-		}
-		prevX = xv;
-		prevY = yv;
-	}
-
-	return segments > 0 ? area * scaleFactor : null;
-}
-
-export function findMaxSlopeWindow(
-	xArr: TelemetryColumn | undefined,
-	yArr: TelemetryColumn | undefined,
-	rowCount: number,
-	windowSpanX: number,
-	mode: MetricMode,
-	padX: number,
-	rangeFilter?: XRangeFilter,
-): SlopeWindowResult | null {
-	if (!xArr || !yArr || rowCount < 2) return null;
-	const len = Math.min(rowCount, xArr.length, yArr.length);
-	const { xMin, xMax } = getAxisBounds(xArr, len);
-
-	const indices: number[] = [];
-	for (let i = 0; i < len; i++) {
-		const xv = Number(xArr[i]);
-		const yv = Number(yArr[i]);
-		if (!Number.isFinite(xv) || !Number.isFinite(yv)) continue;
-		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
-			continue;
-		}
-		indices.push(i);
-	}
-	if (indices.length < 2) return null;
-
-	let bestScore = Number.NEGATIVE_INFINITY;
-	let bestResult: SlopeWindowResult | null = null;
-	let left = 0;
-
-	for (let right = 1; right < indices.length; right++) {
-		const rIdx = indices[right];
-		const rx = Number(xArr[rIdx]);
-		while (left + 1 < right && rx - Number(xArr[indices[left + 1]]) >= windowSpanX) {
-			left++;
-		}
-		const lIdx = indices[left];
-		const lx = Number(xArr[lIdx]);
-		const dx = rx - lx;
-		if (dx < windowSpanX * 0.5 || dx <= 1e-6) continue;
-
-		const dy = Number(yArr[rIdx]) - Number(yArr[lIdx]);
-		const slope = dy / dx;
-		const score = scoreMetric(slope, mode);
-		if (score > bestScore) {
-			bestScore = score;
-			const boundMin = rangeFilter ? Math.max(xMin, rangeFilter.startVal) : xMin;
-			const boundMax = rangeFilter ? Math.min(xMax, rangeFilter.endVal) : xMax;
-			const midIdx = indices[Math.floor((left + right) / 2)];
-			bestResult = {
-				peakIndex: midIdx,
-				slopePerX: slope,
-				deltaY: dy,
-				deltaX: dx,
-				startX: Math.max(boundMin, lx - padX),
-				endX: Math.min(boundMax, rx + padX),
-			};
-		}
-	}
-
-	return bestResult;
 }
 
 export function analyzeCartridgeSession(
@@ -705,11 +664,10 @@ export function analyzeCartridgeSession(
 	params: Record<string, number>,
 	rangeFilter?: XRangeFilter,
 ): SessionAnalysis {
-	if (cartridge.analyzeSession) {
-		return cartridge.analyzeSession(result, params, rangeFilter);
-	}
-	const insights = cartridge.analyzeResults?.(result, params) ?? [];
-	return { kpis: [], insights };
+	return cartridge.analyzeSession?.(result, params, rangeFilter) ?? {
+		kpis: [],
+		insights: [],
+	};
 }
 
 export function analyzeCartridgeAlerts(

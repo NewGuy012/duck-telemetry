@@ -12,19 +12,21 @@ import type {
 import {
 	type AlertCategoryDef,
 	assembleAlertReport,
+	buildEpisodeAlert,
 	collectFlagEpisodes,
 	computeAxisRangeStats,
 	computeEpisodeStats,
 	countAxisMatches,
 	countMatchingInEpisode,
 	findExtremeWindow,
-	findFlagClusters,
-	formatAxisRange,
+	findPeakIndex,
 	formatMetricSuffix,
+	getDominantStringInRange,
 	getDominantStringValue,
 	integrateTrapezoid,
 	resolveParams,
 } from "./analysisHelpers";
+import { formatAxisRange } from "../utils/slice";
 
 const AEROSPACE_CONTROLS: ControlDef[] = [
 	{
@@ -85,7 +87,6 @@ function analyzeAerospaceSession(
 		aoaLimit,
 	} = resolveParams(AEROSPACE_CONTROLS, params);
 
-	// KPI Strip
 	const phaseArr = result.columnData.flight_phase;
 	if (phaseArr) {
 		const { matched: turbPts, total } = countAxisMatches(
@@ -94,22 +95,9 @@ function analyzeAerospaceSession(
 			(i) => String(phaseArr[i]) === "Turbulence",
 			rangeFilter,
 		);
-		const phaseCounts = new Map<string, number>();
-		for (let i = 0; i < Math.min(result.rowCount, xArr.length, phaseArr.length); i++) {
-			const xv = Number(xArr[i]);
-			if (!Number.isFinite(xv)) continue;
-			if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) continue;
-			const p = String(phaseArr[i] ?? "");
-			if (p) phaseCounts.set(p, (phaseCounts.get(p) ?? 0) + 1);
-		}
-		let topPhase = "Cruise";
-		let topCount = 0;
-		for (const [phase, cnt] of phaseCounts) {
-			if (cnt > topCount) {
-				topCount = cnt;
-				topPhase = phase;
-			}
-		}
+		const topPhase =
+			getDominantStringInRange(phaseArr, xArr, result.rowCount, rangeFilter) ??
+			"Cruise";
 		const turbPct = total > 0 ? (turbPts / total) * 100 : 0;
 		kpis.push({
 			id: "aero-kpi-phase",
@@ -177,9 +165,8 @@ function analyzeAerospaceSession(
 		});
 	}
 
-	// Engineering POIs (slice-aware)
 	const cruiseBounds = { minX: 400, maxX: 2600 };
-	const cruiseAnomaly = findFlagClusters(
+	const cruiseAnomaly = collectFlagEpisodes(
 		xArr,
 		result.columnData.is_anomaly,
 		result.columnData.g_force,
@@ -603,8 +590,6 @@ SELECT
 FROM windowed
 ORDER BY time_s;`;
 	},
-	analyzeResults: (result, params) =>
-		analyzeAerospaceSession(result, params).insights,
 	analyzeSession: (result, params, rangeFilter) =>
 		analyzeAerospaceSession(result, params, rangeFilter),
 	analyzeAlerts: (result, params, rangeFilter) => {
@@ -703,45 +688,29 @@ ORDER BY time_s;`;
 					})
 				: 0;
 
-			// Pick worst anomaly index within episode based on active violation type
-			let peakIndex = ep.peakIndex;
-			if (egtCount > 0 && gCount === 0 && egtArr) {
-				let bestEgt = Number.NEGATIVE_INFINITY;
-				for (const i of ep.indices) {
-					const v = Number(egtArr[i]);
-					if (Number.isFinite(v) && v > bestEgt) {
-						bestEgt = v;
-						peakIndex = i;
-					}
-				}
-			} else if (aoaCount > 0 && gCount === 0 && egtCount === 0 && aoaArr) {
-				let bestAoa = Number.NEGATIVE_INFINITY;
-				for (const i of ep.indices) {
-					const v = Number(aoaArr[i]);
-					if (Number.isFinite(v) && v > bestAoa) {
-						bestAoa = v;
-						peakIndex = i;
-					}
-				}
-			} else if (gArr) {
-				let bestScore = Number.NEGATIVE_INFINITY;
-				for (const i of ep.indices) {
-					const gv = Number(gArr[i]);
-					const gScore = Number.isFinite(gv)
-						? Math.abs(gv - 1.0) / Math.max(gDeltaLimit, 0.05)
-						: 0;
-					const ev = egtArr ? Number(egtArr[i]) : Number.NaN;
-					const eScore =
-						Number.isFinite(ev) && ev > egtLimit
-							? (ev - egtLimit) / 40.0 + 0.5
-							: 0;
-					const score = gScore + eScore;
-					if (score > bestScore) {
-						bestScore = score;
-						peakIndex = i;
-					}
-				}
-			}
+			const peakIndex =
+				egtCount > 0 && gCount === 0 && egtArr
+					? findPeakIndex(ep.indices, (i) => Number(egtArr[i]), ep.peakIndex)
+					: aoaCount > 0 && gCount === 0 && egtCount === 0 && aoaArr
+						? findPeakIndex(ep.indices, (i) => Number(aoaArr[i]), ep.peakIndex)
+						: gArr
+							? findPeakIndex(
+									ep.indices,
+									(i) => {
+										const gv = Number(gArr[i]);
+										const gScore = Number.isFinite(gv)
+											? Math.abs(gv - 1.0) / Math.max(gDeltaLimit, 0.05)
+											: 0;
+										const ev = egtArr ? Number(egtArr[i]) : Number.NaN;
+										const eScore =
+											Number.isFinite(ev) && ev > egtLimit
+												? (ev - egtLimit) / 40.0 + 0.5
+												: 0;
+										return gScore + eScore;
+									},
+									ep.peakIndex,
+								)
+							: ep.peakIndex;
 
 			const maxDeltaG = gStats
 				? Math.max(Math.abs(gStats.max - 1.0), Math.abs(1.0 - gStats.min))
@@ -849,17 +818,11 @@ ORDER BY time_s;`;
 				});
 			}
 
-			return {
+			return buildEpisodeAlert(ep, categoryDefs, {
 				id: `aero-alert-${idx}`,
 				categoryId,
-				categoryLabel: categoryDefs[categoryId].label,
 				title,
 				severity,
-				pointCount: ep.pointCount,
-				startX: ep.rawStartX,
-				endX: ep.rawEndX,
-				focusStartX: ep.startX,
-				focusEndX: ep.endX,
 				peakIndex,
 				metricBadge,
 				thresholdLabel: `Limits: ${gLowerLimit.toFixed(2)}–${gLimit.toFixed(2)} G | EGT ≤ ${egtLimit} °C | AoA ≤ ${aoaLimit.toFixed(2)}°`,
@@ -867,7 +830,7 @@ ORDER BY time_s;`;
 				explanation,
 				cause,
 				recommendation,
-			};
+			});
 		});
 
 		return assembleAlertReport(

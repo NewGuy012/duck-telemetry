@@ -12,18 +12,18 @@ import type {
 import {
 	type AlertCategoryDef,
 	assembleAlertReport,
+	buildEpisodeAlert,
 	collectConditionEpisodes,
 	collectFlagEpisodes,
 	computeAxisRangeStats,
 	computeEpisodeStats,
 	countAxisMatches,
 	findExtremeWindow,
-	findFlagClusters,
 	findMaxSlopeWindow,
-	formatAxisRange,
 	formatMetricSuffix,
 	resolveParams,
 } from "./analysisHelpers";
+import { formatAxisRange } from "../utils/slice";
 
 const MOTORSPORT_CONTROLS: ControlDef[] = [
 	{
@@ -83,7 +83,6 @@ function analyzeMotorsportSession(
 		speedLossCutoff,
 	} = resolveParams(MOTORSPORT_CONTROLS, params);
 
-	// KPI Strip
 	const deltaStats = computeAxisRangeStats(
 		result.columnData.delta_t,
 		xArr,
@@ -161,8 +160,7 @@ function analyzeMotorsportSession(
 		});
 	}
 
-	// Engineering POIs (slice-aware)
-	const brakeClusters = findFlagClusters(
+	const brakeClusters = collectFlagEpisodes(
 		xArr,
 		result.columnData.is_braking_zone,
 		result.columnData.brake,
@@ -699,8 +697,6 @@ SELECT
 FROM geared
 ORDER BY distance_m;`;
 	},
-	analyzeResults: (result, params) =>
-		analyzeMotorsportSession(result, params).insights,
 	analyzeSession: (result, params, rangeFilter) =>
 		analyzeMotorsportSession(result, params, rangeFilter),
 	analyzeAlerts: (result, params, rangeFilter) => {
@@ -859,18 +855,11 @@ ORDER BY distance_m;`;
 					? `${ep.pointCount.toLocaleString()} samples across ${rangeText} held sustained braking ≥ ${brakeThreshold}%, peaking at ${maxBrake.toFixed(1)}% hydraulic pressure.`
 					: `${ep.pointCount.toLocaleString()} samples across ${rangeText} triggered the braking-zone flag (is_braking_zone = 1).`;
 
-			return {
+			return buildEpisodeAlert(ep, categoryDefs, {
 				id: `ms-alert-${idx}`,
 				categoryId,
-				categoryLabel: categoryDefs[categoryId].label,
 				title,
 				severity,
-				pointCount: ep.pointCount,
-				startX: ep.rawStartX,
-				endX: ep.rawEndX,
-				focusStartX: ep.startX,
-				focusEndX: ep.endX,
-				peakIndex: ep.peakIndex,
 				metricBadge:
 					maxBrake !== null
 						? `${maxBrake.toFixed(0)}% brake${longGStats ? ` · ${longGStats.min.toFixed(1)} G` : ""}`
@@ -880,7 +869,7 @@ ORDER BY distance_m;`;
 				explanation,
 				cause,
 				recommendation,
-			};
+			});
 		});
 
 		return assembleAlertReport(

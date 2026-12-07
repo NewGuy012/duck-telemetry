@@ -1,6 +1,7 @@
 import type { ColormapPreset } from "../utils/colorScales";
 
 export type DomainId = "motorsport" | "aerospace" | "ev";
+export type EngineStatus = "loading" | "ready" | "error";
 
 export type ThemeMode = "dark" | "light";
 export type FontSizePreset = "sm" | "md" | "lg";
@@ -66,6 +67,12 @@ export interface SpatialConfig {
 
 export type InsightSeverity = "critical" | "warning" | "info";
 export type KpiTone = "neutral" | "positive" | "warning" | "critical";
+
+export const SEVERITY_ORDER: Record<InsightSeverity, number> = {
+	critical: 0,
+	warning: 1,
+	info: 2,
+};
 
 export interface TelemetryKpi {
 	id: string;
@@ -148,10 +155,6 @@ export interface DomainConfig {
 	traces: TraceDef[];
 	initSql: string;
 	buildQuery: (params: Record<string, number>) => string;
-	analyzeResults?: (
-		result: QueryResult,
-		params: Record<string, number>,
-	) => EngineeringInsight[];
 	analyzeSession?: (
 		result: QueryResult,
 		params: Record<string, number>,

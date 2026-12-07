@@ -1,4 +1,4 @@
-import type { TelemetryColumn } from "../types/telemetry";
+import type { TelemetryColumn, XRangeFilter } from "../types/telemetry";
 
 export interface SliceWindow {
 	startPct: number;
@@ -66,4 +66,43 @@ export function sliceWindowToRange(
 		startVal: xMin + (sPct / 100) * span,
 		endVal: xMin + (ePct / 100) * span,
 	};
+}
+
+export function formatAxisValue(v: number): string {
+	if (!Number.isFinite(v)) return "—";
+	return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
+}
+
+export function formatAxisRange(
+	startX: number,
+	endX: number,
+	unit: string,
+): string {
+	if (!Number.isFinite(startX) || !Number.isFinite(endX)) return "—";
+	const s = formatAxisValue(startX);
+	const e = formatAxisValue(endX);
+	const suffix = unit ? ` ${unit}` : "";
+	return s === e ? `${s}${suffix}` : `${s}–${e}${suffix}`;
+}
+
+export function countFlaggedRows(
+	flagArr: TelemetryColumn | undefined,
+	xArr: TelemetryColumn | undefined,
+	rowCount: number,
+	rangeFilter?: XRangeFilter,
+): number {
+	if (!flagArr || rowCount <= 0) return 0;
+	const len = Math.min(rowCount, flagArr.length);
+	let count = 0;
+	for (let i = 0; i < len; i++) {
+		if (Number(flagArr[i]) < 1) continue;
+		if (rangeFilter && xArr) {
+			const xv = Number(xArr[i]);
+			if (!Number.isFinite(xv) || xv < rangeFilter.startVal || xv > rangeFilter.endVal) {
+				continue;
+			}
+		}
+		count++;
+	}
+	return count;
 }

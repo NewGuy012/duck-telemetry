@@ -8,7 +8,6 @@ import {
 	analyzeCartridgeSession,
 	collectFlagEpisodes,
 	findExtremeWindow,
-	findFlagClusters,
 	getDefaultParams,
 	resolveParams,
 } from "../analysisHelpers";
@@ -166,7 +165,7 @@ describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
 		const flags = [0, 1, 1, 0, 1, 1, 0];
 		const vals = [10, 70, 82, 20, 90, 95, 15];
 
-		const clusters = findFlagClusters(x, flags, vals, x.length, 15, 5, "max");
+		const clusters = collectFlagEpisodes(x, flags, vals, x.length, 15, 5, "max");
 		expect(clusters.length).toBe(2);
 		expect(clusters[0].peakValue).toBe(95);
 		expect(clusters[0].startX).toBe(95);
@@ -187,17 +186,17 @@ describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
 				cols[cartridge.spatial.flagColumn] = [0, 0, 0, 1, 0];
 			}
 
-			const insights =
-				cartridge.analyzeResults?.(
-					{
-						columns: Object.keys(cols),
-						columnData: cols,
-						rowCount: 5,
-						executionTimeMs: 1,
-						sql: "",
-					},
-					getDefaultParams(cartridge.controls),
-				) ?? [];
+			const { insights } = analyzeCartridgeSession(
+				cartridge,
+				{
+					columns: Object.keys(cols),
+					columnData: cols,
+					rowCount: 5,
+					executionTimeMs: 1,
+					sql: "",
+				},
+				getDefaultParams(cartridge.controls),
+			);
 			expect(insights.length).toBeGreaterThanOrEqual(2);
 			for (const item of insights) {
 				expect(item.title.length).toBeGreaterThan(0);

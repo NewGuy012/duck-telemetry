@@ -12,16 +12,16 @@ import type {
 import {
 	type AlertCategoryDef,
 	assembleAlertReport,
+	buildEpisodeAlert,
 	collectFlagEpisodes,
 	computeAxisRangeStats,
 	computeEpisodeStats,
 	findExtremeWindow,
-	findFlagClusters,
 	findMaxSlopeWindow,
-	formatAxisRange,
 	formatMetricSuffix,
 	resolveParams,
 } from "./analysisHelpers";
+import { formatAxisRange } from "../utils/slice";
 
 const EV_CONTROLS: ControlDef[] = [
 	{
@@ -78,7 +78,6 @@ function analyzeEvSession(
 		params,
 	);
 
-	// KPI Strip
 	const netStats = computeAxisRangeStats(
 		result.columnData.net_energy_kwh,
 		xArr,
@@ -163,8 +162,7 @@ function analyzeEvSession(
 		});
 	}
 
-	// Engineering POIs (slice-aware)
-	const thermalClusters = findFlagClusters(
+	const thermalClusters = collectFlagEpisodes(
 		xArr,
 		result.columnData.is_thermal_alert,
 		result.columnData.cell_temp_c,
@@ -591,8 +589,6 @@ SELECT
 FROM bucketed
 ORDER BY bucket_s;`;
 	},
-	analyzeResults: (result, params) =>
-		analyzeEvSession(result, params).insights,
 	analyzeSession: (result, params, rangeFilter) =>
 		analyzeEvSession(result, params, rangeFilter),
 	analyzeAlerts: (result, params, rangeFilter) => {
@@ -717,9 +713,10 @@ ORDER BY bucket_s;`;
 					"Extend post-climb cooling fan/pump hysteresis so coolant loop continues rejecting core heat after power tapers.";
 			}
 
+			const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, "s");
 			const facts: Array<{ label: string; value: string }> = [
 				{ label: "Buckets", value: ep.pointCount.toLocaleString() },
-				{ label: "Window", value: formatAxisRange(ep.rawStartX, ep.rawEndX, "s") },
+				{ label: "Window", value: rangeText },
 			];
 			if (tempStats) {
 				facts.push({
@@ -738,24 +735,16 @@ ORDER BY bucket_s;`;
 				facts.push({ label: "Min SoC", value: `${socStats.min.toFixed(1)}%` });
 			}
 
-			const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, "s");
 			const explanation =
 				peakTemp !== null
 					? `${ep.pointCount.toLocaleString()} time buckets across ${rangeText} reached or exceeded ${tempAlertC} °C, peaking at ${peakTemp.toFixed(1)} °C (+${excess!.toFixed(1)} °C above threshold).`
 					: `${ep.pointCount.toLocaleString()} time buckets across ${rangeText} triggered the thermal alert flag (is_thermal_alert = 1).`;
 
-			return {
+			return buildEpisodeAlert(ep, categoryDefs, {
 				id: `ev-alert-${idx}`,
 				categoryId,
-				categoryLabel: categoryDefs[categoryId].label,
 				title,
 				severity,
-				pointCount: ep.pointCount,
-				startX: ep.rawStartX,
-				endX: ep.rawEndX,
-				focusStartX: ep.startX,
-				focusEndX: ep.endX,
-				peakIndex: ep.peakIndex,
 				metricBadge:
 					peakTemp !== null
 						? `${peakTemp.toFixed(1)} °C (+${excess!.toFixed(1)} °C)`
@@ -765,7 +754,7 @@ ORDER BY bucket_s;`;
 				explanation,
 				cause,
 				recommendation,
-			};
+			});
 		});
 
 		return assembleAlertReport(
