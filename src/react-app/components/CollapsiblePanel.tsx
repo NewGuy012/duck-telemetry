@@ -14,6 +14,7 @@ interface CollapsiblePanelProps {
 	headerTitleAttr?: string;
 	headerExtra?: ReactNode;
 	actions?: ReactNode;
+	subHeader?: ReactNode;
 	clickableHeader?: boolean;
 	inlineHeader?: boolean;
 	overflowVisible?: boolean;
@@ -35,6 +36,7 @@ export function CollapsiblePanel({
 	headerTitleAttr,
 	headerExtra,
 	actions,
+	subHeader,
 	clickableHeader = false,
 	inlineHeader = false,
 	overflowVisible = false,
@@ -73,31 +75,35 @@ export function CollapsiblePanel({
 			<div
 				title={headerTitleAttr}
 				style={{ borderLeftColor: accentColor }}
-				className={`shrink-0 border-l-2 bg-slate-900 px-3 py-1.5 flex flex-nowrap items-start justify-between gap-2.5 select-none ${
+				className={`shrink-0 border-l-2 bg-slate-900 px-3 py-1.5 flex flex-col gap-1.5 select-none ${
 					isOpen ? "border-b border-b-slate-800" : ""
 				}`}
 			>
-				<div className={`flex-1 min-w-0 min-h-6 flex ${inlineHeader ? "flex-wrap sm:flex-nowrap" : "flex-wrap"} items-center justify-start gap-x-2 gap-y-1.5`}>
-					{clickableHeader ? (
-						<button type="button" onClick={onToggleOpen} aria-expanded={isOpen} className={`${headingWrapClass} text-left cursor-pointer group`}>
-							{headingContent}
-						</button>
-					) : (
-						<div className={headingWrapClass}>{headingContent}</div>
-					)}
-					{actions}
+				<div className="flex flex-nowrap items-start justify-between gap-2.5">
+					<div className={`flex-1 min-w-0 min-h-6 flex ${inlineHeader ? "flex-wrap sm:flex-nowrap" : "flex-wrap"} items-center justify-start gap-x-2 gap-y-1.5`}>
+						{clickableHeader ? (
+							<button type="button" onClick={onToggleOpen} aria-expanded={isOpen} className={`${headingWrapClass} text-left cursor-pointer group`}>
+								{headingContent}
+							</button>
+						) : (
+							<div className={headingWrapClass}>{headingContent}</div>
+						)}
+						{actions}
+					</div>
+
+					<button
+						type="button"
+						onClick={onToggleOpen}
+						aria-expanded={isOpen}
+						aria-label={isOpen ? `Collapse ${toggleLabel}` : `Expand ${toggleLabel}`}
+						title={isOpen ? `Collapse ${toggleLabel}` : `Expand ${toggleLabel}`}
+						className="shrink-0 self-start inline-flex items-center justify-center rounded-xs border border-slate-800 bg-slate-950 p-1 text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
+					>
+						<ChevronDown className={`h-3.5 w-3.5 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`} />
+					</button>
 				</div>
 
-				<button
-					type="button"
-					onClick={onToggleOpen}
-					aria-expanded={isOpen}
-					aria-label={isOpen ? `Collapse ${toggleLabel}` : `Expand ${toggleLabel}`}
-					title={isOpen ? `Collapse ${toggleLabel}` : `Expand ${toggleLabel}`}
-					className="shrink-0 self-start inline-flex items-center justify-center rounded-xs border border-slate-800 bg-slate-950 p-1 text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors cursor-pointer"
-				>
-					<ChevronDown className={`h-3.5 w-3.5 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`} />
-				</button>
+				{subHeader}
 			</div>
 
 			{isOpen && children}

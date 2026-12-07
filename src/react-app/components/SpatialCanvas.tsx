@@ -640,6 +640,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		const isViewModified =
 			mapView.zoom > 1.01 || Math.abs(mapView.panX) > 1 || Math.abs(mapView.panY) > 1 ||
 			activeFitSlice || sliceInfo.isSliced || pendingStartIdx !== null;
+		const hasAlerts = Boolean(config.flagLabel && flaggedCount > 0);
 
 		return (
 			<CollapsiblePanel
@@ -652,56 +653,62 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 				onToggleOpen={onToggleOpen}
 				toggleLabel="spatial view"
 				headerTitleAttr={config.description}
-				actions={
-					isOpen && (
+				subHeader={
+					isOpen && (scatterConfig || hasAlerts || showTrajectory) && (
 						<>
 							{scatterConfig && (
-								<div role="group" aria-label="Spatial projection mode" className="inline-flex items-center rounded-xs border border-slate-800 bg-slate-950 p-0.5 text-[10px]">
-									{VIEW_MODES.map((m) => (
-										<button
-											key={m.id}
-											type="button"
-											aria-pressed={effectiveViewMode === m.id}
-											onClick={() => setViewMode(m.id)}
-											className={`rounded-xs px-1.5 py-0.5 font-mono uppercase tracking-wider transition-colors cursor-pointer ${
-												effectiveViewMode === m.id
-													? "bg-slate-800 text-slate-50 font-semibold"
-													: "text-slate-400 hover:text-slate-200"
-											}`}
-										>
-											{m.label}
-										</button>
-									))}
+								<div className="flex justify-center">
+									<div role="group" aria-label="Spatial projection mode" className="inline-flex items-center rounded-xs border border-slate-800 bg-slate-950 p-0.5 text-[10px]">
+										{VIEW_MODES.map((m) => (
+											<button
+												key={m.id}
+												type="button"
+												aria-pressed={effectiveViewMode === m.id}
+												onClick={() => setViewMode(m.id)}
+												className={`rounded-xs px-1.5 py-0.5 font-mono uppercase tracking-wider transition-colors cursor-pointer ${
+													effectiveViewMode === m.id
+														? "bg-slate-800 text-slate-50 font-semibold"
+														: "text-slate-400 hover:text-slate-200"
+												}`}
+											>
+												{m.label}
+											</button>
+										))}
+									</div>
 								</div>
 							)}
-							{config.flagLabel && flaggedCount > 0 && (
-								<button
-									type="button"
-									onClick={onOpenAlerts}
-									title={`Inspect ${flaggedCount.toLocaleString()} ${config.flagLabel}`}
-									className="inline-flex items-center gap-1 rounded-xs border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer"
-								>
-									<span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: config.flagColor ?? "#ef4444" }} />
-									<span>{flaggedCount.toLocaleString()} {config.flagLabel}</span>
-									<ChevronRight className="h-2.5 w-2.5 opacity-75 shrink-0" />
-								</button>
-							)}
-							{showTrajectory && (
-								<label className="flex items-center gap-1.5 text-[11px] text-slate-400">
-									<span className="hidden xl:inline font-mono uppercase text-[10px] tracking-wider">Color</span>
-									<select
-										value={activeColorOption?.column ?? ""}
-										onChange={(e) => setSelectedColorCol(e.target.value)}
-										aria-label="Color spatial trajectory by metric"
-										className="rounded-xs border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-[11px] font-mono text-slate-100 focus:border-sky-400/60 focus:outline-none cursor-pointer"
-									>
-										{allColorOptions.map((opt) => (
-											<option key={opt.column} value={opt.column}>
-												{opt.label}{opt.unit ? ` (${opt.unit})` : ""}
-											</option>
-										))}
-									</select>
-								</label>
+							{(hasAlerts || showTrajectory) && (
+								<div className="flex flex-wrap items-center justify-start gap-1.5">
+									{hasAlerts && (
+										<button
+											type="button"
+											onClick={onOpenAlerts}
+											title={`Inspect ${flaggedCount.toLocaleString()} ${config.flagLabel}`}
+											className="inline-flex items-center gap-1 rounded-xs border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer shrink-0"
+										>
+											<span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: config.flagColor ?? "#ef4444" }} />
+											<span>{flaggedCount.toLocaleString()} {config.flagLabel}</span>
+											<ChevronRight className="h-2.5 w-2.5 opacity-75 shrink-0" />
+										</button>
+									)}
+									{showTrajectory && (
+										<label className="flex items-center gap-1.5 min-w-0 max-w-full text-[11px] text-slate-400">
+											<span className="hidden xl:inline font-mono uppercase text-[10px] tracking-wider shrink-0">Color</span>
+											<select
+												value={activeColorOption?.column ?? ""}
+												onChange={(e) => setSelectedColorCol(e.target.value)}
+												aria-label="Color spatial trajectory by metric"
+												className="min-w-0 max-w-full rounded-xs border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-[11px] font-mono text-slate-100 focus:border-sky-400/60 focus:outline-none cursor-pointer"
+											>
+												{allColorOptions.map((opt) => (
+													<option key={opt.column} value={opt.column}>
+														{opt.label}{opt.unit ? ` (${opt.unit})` : ""}
+													</option>
+												))}
+											</select>
+										</label>
+									)}
+								</div>
 							)}
 						</>
 					)

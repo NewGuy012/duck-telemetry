@@ -172,6 +172,8 @@ describe("UI Components & Canvas Helpers", () => {
 					xColumn: "downrange_km",
 					yColumn: "altitude_km",
 					defaultColorColumn: "dynamic_pressure_kpa",
+					flagColumn: "is_envelope_alert",
+					flagLabel: "envelope alerts",
 					colorOptions: [{ column: "dynamic_pressure_kpa", label: "Q", unit: "kPa", scale: "sequential" }],
 				},
 				scatterConfig: {
@@ -189,7 +191,20 @@ describe("UI Components & Canvas Helpers", () => {
 				xLabel: "Mission Time",
 				xUnit: "s",
 				accentColor: "#38bdf8",
-				queryResult: null,
+				queryResult: {
+					columns: ["mission_time_s", "downrange_km", "altitude_km", "velocity_mps", "dynamic_pressure_kpa", "is_envelope_alert"],
+					columnData: {
+						mission_time_s: new Float64Array([0, 1]),
+						downrange_km: new Float64Array([0, 1]),
+						altitude_km: new Float64Array([0, 2]),
+						velocity_mps: new Float64Array([10, 20]),
+						dynamic_pressure_kpa: new Float64Array([15, 35]),
+						is_envelope_alert: new Float64Array([0, 1]),
+					},
+					rowCount: 2,
+					executionTimeMs: 1,
+					sql: "SELECT 1",
+				},
 				isOpen: true,
 				onToggleOpen: noop,
 			}),
@@ -197,6 +212,10 @@ describe("UI Components & Canvas Helpers", () => {
 		expect(spatialHtml).toContain("Trajectory");
 		expect(spatialHtml).toContain("Envelope");
 		expect(spatialHtml).toContain("Split");
+		expect(spatialHtml).toContain("flex justify-center");
+		expect(spatialHtml).toContain("1 envelope alerts");
+		expect(spatialHtml.indexOf("Spatial projection mode")).toBeLessThan(spatialHtml.indexOf("1 envelope alerts"));
+		expect(spatialHtml.indexOf("1 envelope alerts")).toBeLessThan(spatialHtml.indexOf("Color spatial trajectory by metric"));
 
 		const phaseHtml = renderToStaticMarkup(
 			createElement(PhaseSpaceCanvas, {
