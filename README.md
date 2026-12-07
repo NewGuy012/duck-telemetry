@@ -4,6 +4,10 @@
   <p><strong>Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm</strong></p>
 
   <p>
+    <strong>Live App:</strong> <a href="https://duck-telemetry.juyoung-m-yoo.workers.dev/">https://duck-telemetry.juyoung-m-yoo.workers.dev/</a>
+  </p>
+
+  <p>
     <img src="https://img.shields.io/badge/DuckDB--Wasm-1.33-FFF000?style=flat-square&logo=duckdb&logoColor=000000" alt="DuckDB-Wasm" />
     <img src="https://img.shields.io/badge/React-19-090D16?style=flat-square&logo=react&logoColor=61DAFB" alt="React 19" />
     <img src="https://img.shields.io/badge/TypeScript-6.0-090D16?style=flat-square&logo=typescript&logoColor=3178C6" alt="TypeScript" />
@@ -35,7 +39,7 @@
 
 ## Quick Start
 
-Requires [Bun](https://bun.sh/).
+Access the live app directly at **[https://duck-telemetry.juyoung-m-yoo.workers.dev/](https://duck-telemetry.juyoung-m-yoo.workers.dev/)** (no setup required), or run it locally using [Bun](https://bun.sh/):
 
 ```bash
 # Install dependencies
