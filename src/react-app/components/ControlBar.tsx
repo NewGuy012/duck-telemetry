@@ -52,13 +52,13 @@ export function ControlBar({
 			style={{ "--slider-accent": accentColor } as CSSProperties}
 			headerExtra={
 				!isOpen && (
-					<div className="hidden sm:flex items-center gap-1.5 min-w-0 overflow-hidden ml-1">
+					<div className="hidden sm:flex flex-wrap items-center gap-1.5 ml-1">
 						{controls.map((ctrl) => {
 							const val = values[ctrl.id] ?? ctrl.defaultValue;
 							return (
 								<span
 									key={ctrl.id}
-									className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300 truncate"
+									className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-300"
 								>
 									<span className="text-slate-500">{ctrl.label}:</span>
 									<span className="text-slate-100">
@@ -86,7 +86,7 @@ export function ControlBar({
 			}
 		>
 			<div className="bg-slate-950/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-				<p className="text-[11px] text-slate-400 truncate max-w-full">
+				<p className="text-[11px] text-slate-400 leading-snug min-w-0">
 					{subtitle}
 				</p>
 

@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="public/logo.svg" width="84" height="84" alt="TelemetrySQL Logo" />
-  <h1>TelemetrySQL</h1>
+  <img src="public/logo.svg" width="84" height="84" alt="Duck Telemetry Logo" />
+  <h1>Duck Telemetry</h1>
   <p><strong>Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm (DuckDB 2.0.1 LTS)</strong></p>
 
   <p>
@@ -20,10 +20,10 @@
 
 ---
 
-**TelemetrySQL** turns your browser into a local analytical engine. Using **DuckDB-Wasm** (`v2.0.1` engine) inside a sandboxed Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, Engineer's Analysis POIs, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database.
+**Duck Telemetry** turns your browser into a local analytical engine. Using **DuckDB-Wasm** (`v2.0.1` engine) inside a sandboxed Web Worker, it synthesizes 10,000–50,000+ high-frequency telemetry samples on the fly and lets you scrub synchronized spatial trajectories, time-series traces, Engineer's Analysis POIs, live SQL, and physical `EXPLAIN` plans in milliseconds—with zero backend database.
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="TelemetrySQL Workbench showing PitWall SQL with synchronized spatial circuit projection, stacked time-series traces, Engineer's Analysis points of interest, and live DuckDB-Wasm SQL" width="100%" />
+  <img src="docs/screenshot.png" alt="Duck Telemetry Workbench showing PitWall SQL with synchronized spatial circuit projection, stacked time-series traces, Engineer's Analysis points of interest, and live DuckDB-Wasm SQL" width="100%" />
 </p>
 
 ## Domains (Swappable Cartridges)

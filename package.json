@@ -1,6 +1,6 @@
 {
 	"name": "duck-telemetry",
-	"description": "TelemetrySQL — Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm",
+	"description": "Duck Telemetry — Zero-backend, in-browser telemetry workbench powered by DuckDB-Wasm",
 	"dependencies": {
 		"@duckdb/duckdb-wasm": "1.33.1-dev128.0",
 		"lucide-react": "^1.88.0",

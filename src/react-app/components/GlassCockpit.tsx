@@ -287,7 +287,7 @@ export function GlassCockpit({
 				</div>
 
 				{(queryError || (activeTab === "explain" && explainError)) && (
-					<div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-1.5 text-[11px] font-mono text-rose-700 dark:text-rose-200 truncate">
+					<div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/40 px-4 py-1.5 text-[11px] font-mono text-rose-700 dark:text-rose-200 break-words">
 						{activeTab === "explain" && explainError ? explainError : queryError}
 					</div>
 				)}

@@ -78,13 +78,13 @@ export function WorkbenchHeader({
 				<div className="flex items-center gap-2.5 min-w-0">
 					<img
 						src="/logo.svg"
-						alt="TelemetrySQL logo"
+						alt="Duck Telemetry logo"
 						className="h-7 w-7 shrink-0 rounded-md ring-1 ring-slate-800"
 					/>
 					<div className="flex flex-col min-w-0">
 						<div className="flex items-baseline gap-2">
 							<span className="text-sm font-semibold tracking-tight text-slate-100">
-								TelemetrySQL
+								Duck Telemetry
 							</span>
 							{activeDomain && (
 								<span

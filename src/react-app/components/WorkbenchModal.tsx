@@ -169,7 +169,7 @@ export function WorkbenchModal({
 									Powered by DuckDB-Wasm
 								</h2>
 								<p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
-									TelemetrySQL runs the full DuckDB analytical SQL engine directly
+									Duck Telemetry runs the full DuckDB analytical SQL engine directly
 									inside your browser via a Web Worker—with zero backend
 									database or server queries.
 								</p>

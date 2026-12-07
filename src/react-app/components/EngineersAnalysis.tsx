@@ -164,7 +164,7 @@ export function EngineersAnalysis({
 								<div className="flex flex-wrap items-center justify-between gap-1.5">
 									<div className="flex items-center gap-1.5 min-w-0">
 										<Icon className="h-3.5 w-3.5 shrink-0 text-slate-300" />
-										<span className="text-xs font-semibold text-slate-100 truncate">
+										<span className="text-xs font-semibold text-slate-100 leading-snug">
 											{item.title}
 										</span>
 									</div>

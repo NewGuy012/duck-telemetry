@@ -43,17 +43,19 @@ export function CollapsiblePanel({
 	const Tag = as;
 	const headingContent = (
 		<>
-			<Icon className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
-			<span
-				className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-				style={{ color: accentColor }}
-			>
-				{eyebrow}
+			<span className="inline-flex items-center gap-1.5 shrink-0">
+				<Icon className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
+				<span
+					className="text-[10px] font-semibold uppercase tracking-wider"
+					style={{ color: accentColor }}
+				>
+					{eyebrow}
+				</span>
 			</span>
 			<h2
 				id={titleId}
-				className={`text-xs font-semibold text-slate-100 truncate ${
-					clickableHeader ? "group-hover:text-white transition-colors shrink-0" : ""
+				className={`text-xs font-semibold text-slate-100 leading-snug ${
+					clickableHeader ? "group-hover:text-white transition-colors" : ""
 				}`}
 			>
 				{title}
@@ -72,7 +74,7 @@ export function CollapsiblePanel({
 		>
 			<div
 				title={headerTitleAttr}
-				className={`shrink-0 bg-slate-900/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 select-none ${
+				className={`shrink-0 bg-slate-900/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 select-none ${
 					isOpen ? "border-b border-slate-800/80" : ""
 				} ${overflowVisible ? (isOpen ? "rounded-t-xl" : "rounded-xl") : ""}`}
 			>
@@ -81,17 +83,17 @@ export function CollapsiblePanel({
 						type="button"
 						onClick={onToggleOpen}
 						aria-expanded={isOpen}
-						className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+						className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-auto text-left cursor-pointer group"
 					>
 						{headingContent}
 					</button>
 				) : (
-					<div className="flex items-center gap-2 min-w-0 flex-1 basis-40 overflow-hidden">
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 flex-auto">
 						{headingContent}
 					</div>
 				)}
 
-				<div className="flex items-center gap-1.5 shrink-0">
+				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
 					{actions}
 					<button
 						type="button"
