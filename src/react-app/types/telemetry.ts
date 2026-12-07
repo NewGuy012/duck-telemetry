@@ -66,6 +66,46 @@ export interface SpatialConfig {
 
 export type InsightSeverity = "critical" | "warning" | "info";
 
+export interface XRangeFilter {
+	startVal: number;
+	endVal: number;
+}
+
+export interface AlertCategorySummary {
+	id: string;
+	label: string;
+	description: string;
+	severity: InsightSeverity;
+}
+
+export interface TelemetryAlert {
+	id: string;
+	categoryId: string;
+	categoryLabel: string;
+	title: string;
+	severity: InsightSeverity;
+	pointCount: number;
+	startX: number;
+	endX: number;
+	focusStartX: number;
+	focusEndX: number;
+	peakIndex: number;
+	metricBadge: string;
+	thresholdLabel: string;
+	telemetryFacts: Array<{ label: string; value: string }>;
+	explanation: string;
+	cause: string;
+	recommendation: string;
+}
+
+export interface AlertReport {
+	title: string;
+	ruleSummary: string;
+	totalFlaggedPoints: number;
+	categories: AlertCategorySummary[];
+	alerts: TelemetryAlert[];
+}
+
 export interface EngineeringInsight {
 	id: string;
 	title: string;
@@ -88,6 +128,7 @@ export interface DomainConfig {
 	xColumn: string;
 	xLabel: string;
 	xUnit: string;
+	playbackTimeColumn?: string;
 	controls: ControlDef[];
 	spatial: SpatialConfig;
 	traces: TraceDef[];
@@ -97,6 +138,11 @@ export interface DomainConfig {
 		result: QueryResult,
 		params: Record<string, number>,
 	) => EngineeringInsight[];
+	analyzeAlerts?: (
+		result: QueryResult,
+		params: Record<string, number>,
+		rangeFilter?: XRangeFilter,
+	) => AlertReport;
 }
 
 export interface QueryResult {

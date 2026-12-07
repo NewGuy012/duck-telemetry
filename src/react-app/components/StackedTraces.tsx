@@ -51,6 +51,7 @@ interface StackedTracesProps {
 	onToggleOpen: () => void;
 	onChangeSlice: (next: SliceWindow) => void;
 	onHoverIndex: (index: number | null) => void;
+	isPlaying?: boolean;
 	isLoading?: boolean;
 }
 
@@ -162,6 +163,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			onToggleOpen,
 			onChangeSlice,
 			onHoverIndex,
+			isPlaying = false,
 			isLoading = false,
 		},
 		ref,
@@ -384,6 +386,25 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					ctx.beginPath();
 					ctx.arc(px, py, 3, 0, Math.PI * 2);
 					ctx.fill();
+
+					if (pointerY === null && layout.plotWidth > 180) {
+						const valText = `${yVal.toFixed(2)}${panel.trace.unit ? ` ${panel.trace.unit}` : ""}`;
+						ctx.font = "600 10px ui-monospace, monospace";
+						const vw = ctx.measureText(valText).width + 10;
+						const vx = layout.plotRight - vw - 4;
+						const vy = panel.top + 4;
+						ctx.fillStyle = isDark ? "rgba(2, 6, 23, 0.85)" : "rgba(255, 255, 255, 0.9)";
+						ctx.strokeStyle = isDark ? "rgba(51, 65, 85, 0.85)" : "rgba(148, 163, 184, 0.85)";
+						ctx.lineWidth = 1;
+						ctx.beginPath();
+						ctx.roundRect(vx, vy, vw, 15, 4);
+						ctx.fill();
+						ctx.stroke();
+						ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
+						ctx.textAlign = "center";
+						ctx.textBaseline = "middle";
+						ctx.fillText(valText, vx + vw / 2, vy + 7.5);
+					}
 				}
 
 				if (pointerY === null) {
@@ -791,7 +812,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					return;
 				}
 
-				if (px < layout.plotLeft || px > layout.plotRight || !queryResult) return;
+				if (isPlaying || px < layout.plotLeft || px > layout.plotRight || !queryResult) return;
 				const xArr = queryResult.columnData[xColumn];
 				if (!xArr || queryResult.rowCount === 0) return;
 
@@ -809,7 +830,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 					onHoverIndex(nextIdx);
 				});
 			},
-			[queryResult, xColumn, onChangeSlice, renderOverlay, onHoverIndex],
+			[isPlaying, queryResult, xColumn, onChangeSlice, renderOverlay, onHoverIndex],
 		);
 
 		const handleChartPointerUp = useCallback(
@@ -841,7 +862,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 		);
 
 		const handleChartPointerLeave = useCallback(() => {
-			if (dragRef.current) return;
+			if (dragRef.current || isPlaying) return;
 			if (rafHoverRef.current !== null) {
 				window.cancelAnimationFrame(rafHoverRef.current);
 				rafHoverRef.current = null;
@@ -849,7 +870,7 @@ export const StackedTraces = forwardRef<StackedTracesHandle, StackedTracesProps>
 			lastHoverIdxRef.current = null;
 			renderOverlay(null, null);
 			onHoverIndex(null);
-		}, [renderOverlay, onHoverIndex]);
+		}, [isPlaying, renderOverlay, onHoverIndex]);
 
 		return (
 			<CollapsiblePanel

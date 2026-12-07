@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDuckDB } from "./db/useDuckDB";
+import { AlertsModal } from "./components/AlertsModal";
 import { ControlBar } from "./components/ControlBar";
 import { EngineersAnalysis } from "./components/EngineersAnalysis";
 import { GlassCockpit } from "./components/GlassCockpit";
+import { PlaybackBar, type PlaybackBarHandle } from "./components/PlaybackBar";
 import {
 	SpatialCanvas,
 	type SpatialCanvasHandle,
@@ -14,15 +16,33 @@ import {
 import { WorkbenchHeader, type DomainTabItem } from "./components/WorkbenchHeader";
 import { WorkbenchModal, type ModalTab } from "./components/WorkbenchModal";
 import { CARTRIDGES, getCartridgeById } from "./cartridges";
-import { getDefaultParams } from "./cartridges/analysisHelpers";
+import {
+	analyzeCartridgeAlerts,
+	getDefaultParams,
+} from "./cartridges/analysisHelpers";
 import { COLORMAP_OPTIONS, type ColormapPreset } from "./utils/colorScales";
-import { FULL_SLICE, type SliceWindow } from "./utils/slice";
+import {
+	buildPlaybackTimeline,
+	findPlaybackIndexAtTime,
+	getElapsedForIndex,
+	type PlaybackSpeed,
+} from "./utils/playback";
+import {
+	clamp,
+	FULL_SLICE,
+	getAxisBounds,
+	isSliceActive,
+	rangeToSliceWindow,
+	sliceWindowToRange,
+	type SliceWindow,
+} from "./utils/slice";
 import { isReadOnlyStatement } from "./utils/sqlHighlight";
 import {
 	DEFAULT_WORKBENCH_SETTINGS,
 	type DomainId,
 	type FontSizePreset,
 	type QueryResult,
+	type TelemetryAlert,
 	type ThemeMode,
 	type TraceDef,
 	type WorkbenchSettings,
@@ -95,12 +115,12 @@ function createInitialSignalSelection(): Record<DomainId, string[]> {
 // Keep full Tailwind utility strings intact so static scanning emits each breakpoint height rule.
 const COLUMN_HEIGHT_CLASSES = {
 	twoCol: {
-		controlsOpen: "md:h-[max(960px,calc(100vh-10.5rem))]",
-		controlsClosed: "md:h-[max(960px,calc(100vh-7.75rem))]",
+		controlsOpen: "md:h-[max(960px,calc(100vh-14rem))]",
+		controlsClosed: "md:h-[max(960px,calc(100vh-11.25rem))]",
 	},
 	singleCol: {
-		controlsOpen: "flex-1 md:flex-none md:h-[max(960px,calc(100vh-16.75rem))]",
-		controlsClosed: "flex-1 md:flex-none md:h-[max(960px,calc(100vh-14rem))]",
+		controlsOpen: "flex-1 md:flex-none md:h-[max(960px,calc(100vh-20.25rem))]",
+		controlsClosed: "flex-1 md:flex-none md:h-[max(960px,calc(100vh-17.5rem))]",
 	},
 } as const;
 
@@ -163,7 +183,12 @@ export default function App() {
 	const [panels, setPanels] = useState<Record<PanelKey, boolean>>(INITIAL_PANELS);
 	const [sqlRevision, setSqlRevision] = useState(0);
 	const [modalTab, setModalTab] = useState<ModalTab | null>(null);
+	const [isAlertsModalOpen, setIsAlertsModalOpen] = useState(false);
 	const [settings, setSettings] = useState<WorkbenchSettings>(loadSavedSettings);
+	const [isPlaying, setIsPlaying] = useState(false);
+	const [hasActiveCursor, setHasActiveCursor] = useState(false);
+	const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
+	const [loopPlayback, setLoopPlayback] = useState(false);
 
 	useEffect(() => {
 		const root = document.documentElement;
@@ -185,22 +210,59 @@ export default function App() {
 	const requestIdRef = useRef(0);
 	const spatialRef = useRef<SpatialCanvasHandle | null>(null);
 	const tracesRef = useRef<StackedTracesHandle | null>(null);
+	const playbackBarRef = useRef<PlaybackBarHandle | null>(null);
+	const playbackElapsedRef = useRef(0);
+	const playbackIndexRef = useRef<number | null>(null);
+	const speedRef = useRef(playbackSpeed);
+	const loopRef = useRef(loopPlayback);
+
+	const isPlayingRef = useRef(isPlaying);
+	const hasActiveCursorRef = useRef(hasActiveCursor);
+
+	useEffect(() => {
+		speedRef.current = playbackSpeed;
+	}, [playbackSpeed]);
+
+	useEffect(() => {
+		loopRef.current = loopPlayback;
+	}, [loopPlayback]);
+
+	useEffect(() => {
+		isPlayingRef.current = isPlaying;
+	}, [isPlaying]);
+
+	useEffect(() => {
+		hasActiveCursorRef.current = hasActiveCursor;
+	}, [hasActiveCursor]);
+
+	const syncPlayhead = useCallback((idx: number | null, elapsed: number) => {
+		playbackIndexRef.current = idx;
+		playbackElapsedRef.current = elapsed;
+		spatialRef.current?.setHoverIndex(idx);
+		tracesRef.current?.setHoverIndex(idx);
+		playbackBarRef.current?.setCursor(idx, elapsed);
+	}, []);
 
 	const togglePanel = useCallback((key: PanelKey) => {
 		setPanels((prev) => ({ ...prev, [key]: !prev[key] }));
 	}, []);
 
-	const handleSelectDomain = useCallback((id: DomainId) => {
-		const next = getCartridgeById(id);
-		setActiveDomainId(id);
-		setParams(getDefaultParams(next.controls));
-		setSliceWindow(FULL_SLICE);
-		setCustomSql(null);
-		setQueryResult(null);
-		setQueryError(null);
-		spatialRef.current?.setHoverIndex(null);
-		tracesRef.current?.setHoverIndex(null);
-	}, []);
+	const handleSelectDomain = useCallback(
+		(id: DomainId) => {
+			const next = getCartridgeById(id);
+			setActiveDomainId(id);
+			setParams(getDefaultParams(next.controls));
+			setSliceWindow(FULL_SLICE);
+			setCustomSql(null);
+			setQueryResult(null);
+			setQueryError(null);
+			setIsAlertsModalOpen(false);
+			setIsPlaying(false);
+			setHasActiveCursor(false);
+			syncPlayhead(null, 0);
+		},
+		[syncPlayhead],
+	);
 
 	const cartridgeSql = useMemo(
 		() => activeCartridge.buildQuery(params),
@@ -241,14 +303,32 @@ export default function App() {
 	}, [status, activeCartridge, activeSql, customSql, ensureCartridgeInit, executeQuery]);
 
 	const handleTraceHover = useCallback((index: number | null) => {
+		if (isPlayingRef.current) return;
+		if (index === null && playbackIndexRef.current !== null) {
+			spatialRef.current?.setHoverIndex(playbackIndexRef.current);
+			tracesRef.current?.setHoverIndex(playbackIndexRef.current);
+			return;
+		}
 		spatialRef.current?.setHoverIndex(index);
 	}, []);
 
 	const handleSpatialHover = useCallback((index: number | null) => {
+		if (isPlayingRef.current) return;
+		if (index === null && playbackIndexRef.current !== null) {
+			spatialRef.current?.setHoverIndex(playbackIndexRef.current);
+			tracesRef.current?.setHoverIndex(playbackIndexRef.current);
+			return;
+		}
 		tracesRef.current?.setHoverIndex(index);
 	}, []);
 
 	const handleSyncHover = useCallback((index: number | null) => {
+		if (isPlayingRef.current) return;
+		if (index === null && playbackIndexRef.current !== null) {
+			spatialRef.current?.setHoverIndex(playbackIndexRef.current);
+			tracesRef.current?.setHoverIndex(playbackIndexRef.current);
+			return;
+		}
 		spatialRef.current?.setHoverIndex(index);
 		tracesRef.current?.setHoverIndex(index);
 	}, []);
@@ -323,6 +403,204 @@ export default function App() {
 		return activeCartridge.analyzeResults(queryResult, params);
 	}, [queryResult, activeCartridge, params]);
 
+	const alertRangeFilter = useMemo(() => {
+		if (!queryResult || !isSliceActive(sliceWindow)) return undefined;
+		const { xMin, xMax } = getAxisBounds(
+			queryResult.columnData[activeCartridge.xColumn],
+			queryResult.rowCount,
+		);
+		return sliceWindowToRange(sliceWindow, xMin, xMax);
+	}, [queryResult, activeCartridge.xColumn, sliceWindow]);
+
+	const alertReport = useMemo(() => {
+		if (!isAlertsModalOpen || !queryResult) return null;
+		return analyzeCartridgeAlerts(
+			activeCartridge,
+			queryResult,
+			params,
+			alertRangeFilter,
+		);
+	}, [
+		isAlertsModalOpen,
+		activeCartridge,
+		queryResult,
+		params,
+		alertRangeFilter,
+	]);
+
+	const playbackTimeline = useMemo(
+		() =>
+			buildPlaybackTimeline(
+				queryResult,
+				activeCartridge.xColumn,
+				activeCartridge.playbackTimeColumn,
+				sliceWindow,
+			),
+		[
+			queryResult,
+			activeCartridge.xColumn,
+			activeCartridge.playbackTimeColumn,
+			sliceWindow,
+		],
+	);
+
+	// Re-sync playhead only when the active timeline range or query result changes.
+	useEffect(() => {
+		if (!playbackTimeline) {
+			syncPlayhead(null, 0);
+			return;
+		}
+		if (!isPlayingRef.current && !hasActiveCursorRef.current) return;
+
+		const curIdx = playbackIndexRef.current;
+		if (
+			curIdx !== null &&
+			curIdx >= playbackTimeline.startIdx &&
+			curIdx <= playbackTimeline.endIdx
+		) {
+			const nextElapsed = getElapsedForIndex(playbackTimeline, curIdx);
+			syncPlayhead(curIdx, nextElapsed);
+		} else {
+			syncPlayhead(playbackTimeline.startIdx, 0);
+		}
+	}, [playbackTimeline, syncPlayhead]);
+
+	// 60fps imperative playback loop (updates canvas overlays and scrubber DOM without React re-renders).
+	useEffect(() => {
+		if (!isPlaying || !playbackTimeline) return;
+		let rafId = 0;
+		let lastTs = performance.now();
+
+		const step = (now: number) => {
+			const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+			lastTs = now;
+			let nextElapsed = playbackElapsedRef.current + dtSec * speedRef.current;
+
+			if (nextElapsed >= playbackTimeline.totalDurationSec) {
+				if (loopRef.current) {
+					nextElapsed =
+						nextElapsed % Math.max(playbackTimeline.totalDurationSec, 1e-6);
+				} else {
+					syncPlayhead(
+						playbackTimeline.endIdx,
+						playbackTimeline.totalDurationSec,
+					);
+					setIsPlaying(false);
+					return;
+				}
+			}
+
+			const nextIdx = findPlaybackIndexAtTime(playbackTimeline, nextElapsed);
+			syncPlayhead(nextIdx, nextElapsed);
+			rafId = window.requestAnimationFrame(step);
+		};
+
+		rafId = window.requestAnimationFrame(step);
+		return () => window.cancelAnimationFrame(rafId);
+	}, [isPlaying, playbackTimeline, syncPlayhead]);
+
+	const handleTogglePlay = useCallback(() => {
+		if (!playbackTimeline) return;
+		if (isPlaying) {
+			setIsPlaying(false);
+			return;
+		}
+		const atEnd =
+			playbackElapsedRef.current >= playbackTimeline.totalDurationSec - 0.05;
+		if (!hasActiveCursor || atEnd) {
+			syncPlayhead(playbackTimeline.startIdx, 0);
+		} else {
+			const idx = findPlaybackIndexAtTime(
+				playbackTimeline,
+				playbackElapsedRef.current,
+			);
+			syncPlayhead(idx, playbackElapsedRef.current);
+		}
+		setHasActiveCursor(true);
+		setIsPlaying(true);
+	}, [playbackTimeline, isPlaying, hasActiveCursor, syncPlayhead]);
+
+	const handleRestartPlayback = useCallback(() => {
+		if (!playbackTimeline) return;
+		setHasActiveCursor(true);
+		syncPlayhead(playbackTimeline.startIdx, 0);
+	}, [playbackTimeline, syncPlayhead]);
+
+	const handleStopPlayback = useCallback(() => {
+		setIsPlaying(false);
+		setHasActiveCursor(false);
+		syncPlayhead(null, 0);
+	}, [syncPlayhead]);
+
+	const handleSeekTime = useCallback(
+		(elapsedSec: number) => {
+			if (!playbackTimeline) return;
+			const clamped = clamp(elapsedSec, 0, playbackTimeline.totalDurationSec);
+			const idx = findPlaybackIndexAtTime(playbackTimeline, clamped);
+			setHasActiveCursor(true);
+			syncPlayhead(idx, clamped);
+		},
+		[playbackTimeline, syncPlayhead],
+	);
+
+	// Spacebar toggles Play/Pause when not typing in form fields or modals.
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (
+				e.code !== "Space" ||
+				e.repeat ||
+				modalTab !== null ||
+				isAlertsModalOpen ||
+				!playbackTimeline
+			) {
+				return;
+			}
+			const target = e.target as HTMLElement | null;
+			const tag = target?.tagName;
+			if (
+				tag === "INPUT" ||
+				tag === "TEXTAREA" ||
+				tag === "SELECT" ||
+				tag === "BUTTON" ||
+				target?.isContentEditable ||
+				target?.getAttribute("role") === "slider"
+			) {
+				return;
+			}
+			e.preventDefault();
+			handleTogglePlay();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [modalTab, isAlertsModalOpen, playbackTimeline, handleTogglePlay]);
+
+	const handleOpenAlerts = useCallback(() => {
+		setIsPlaying(false);
+		setModalTab(null);
+		setIsAlertsModalOpen(true);
+	}, []);
+
+	const handleFocusAlert = useCallback(
+		(alert: TelemetryAlert) => {
+			if (!queryResult) return;
+			const { xMin, xMax } = getAxisBounds(
+				queryResult.columnData[activeCartridge.xColumn],
+				queryResult.rowCount,
+			);
+			setIsPlaying(false);
+			setHasActiveCursor(false);
+			syncPlayhead(null, 0);
+			setSliceWindow(
+				rangeToSliceWindow(alert.focusStartX, alert.focusEndX, xMin, xMax),
+			);
+			handleSyncHover(alert.peakIndex);
+			setIsAlertsModalOpen(false);
+		},
+		[queryResult, activeCartridge.xColumn, handleSyncHover, syncPlayhead],
+	);
+
+	const effectivePlaying = isPlaying && Boolean(playbackTimeline);
+	const effectiveCursor = hasActiveCursor && Boolean(playbackTimeline);
 	const hasLeftOpen = panels.spatial || panels.analysis;
 	const hasRightOpen = panels.traces || panels.sql;
 	const isTwoCol = hasLeftOpen && hasRightOpen;
@@ -338,8 +616,16 @@ export default function App() {
 				duckdbVersion={version}
 				latestTimingMs={latestTimingMs}
 				isBusy={isQuerying}
-				onOpenInfo={() => setModalTab("info")}
-				onOpenSettings={() => setModalTab("settings")}
+				onOpenInfo={() => {
+					setIsPlaying(false);
+					setIsAlertsModalOpen(false);
+					setModalTab("info");
+				}}
+				onOpenSettings={() => {
+					setIsPlaying(false);
+					setIsAlertsModalOpen(false);
+					setModalTab("settings");
+				}}
 			/>
 
 			<div className="flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-4 pb-6 flex flex-col gap-3.5 sm:gap-4">
@@ -353,6 +639,27 @@ export default function App() {
 					onChange={handleParamChange}
 					onReset={handleResetParams}
 					disabled={status !== "ready"}
+				/>
+
+				<PlaybackBar
+					ref={playbackBarRef}
+					timeline={playbackTimeline}
+					queryResult={queryResult}
+					xColumn={activeCartridge.xColumn}
+					xUnit={activeCartridge.xUnit}
+					accentColor={displayAccentColor}
+					isPlaying={effectivePlaying}
+					hasActiveCursor={effectiveCursor}
+					speed={playbackSpeed}
+					loop={loopPlayback}
+					isSliced={isSliceActive(sliceWindow)}
+					disabled={status !== "ready" || isBusyLoading}
+					onTogglePlay={handleTogglePlay}
+					onRestart={handleRestartPlayback}
+					onStop={handleStopPlayback}
+					onSeekTime={handleSeekTime}
+					onChangeSpeed={setPlaybackSpeed}
+					onToggleLoop={() => setLoopPlayback((prev) => !prev)}
 				/>
 
 				{topAlertError && (
@@ -398,6 +705,8 @@ export default function App() {
 								onToggleOpen={() => togglePanel("spatial")}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleSpatialHover}
+								onOpenAlerts={handleOpenAlerts}
+								isPlaying={effectivePlaying}
 								isLoading={isBusyLoading}
 							/>
 						</section>
@@ -453,6 +762,7 @@ export default function App() {
 								onToggleOpen={() => togglePanel("traces")}
 								onChangeSlice={setSliceWindow}
 								onHoverIndex={handleTraceHover}
+								isPlaying={effectivePlaying}
 								isLoading={isBusyLoading}
 							/>
 						</section>
@@ -503,6 +813,20 @@ export default function App() {
 				featureBadge={activeCartridge.featureBadge}
 				accentColor={displayAccentColor}
 			/>
+
+			{isAlertsModalOpen && alertReport && (
+				<AlertsModal
+					report={alertReport}
+					flagLabel={activeCartridge.spatial.flagLabel ?? "alerts"}
+					flagColor={activeCartridge.spatial.flagColor}
+					xUnit={activeCartridge.xUnit}
+					accentColor={displayAccentColor}
+					activeSliceRange={alertRangeFilter}
+					onResetSlice={() => setSliceWindow(FULL_SLICE)}
+					onFocusAlert={handleFocusAlert}
+					onClose={() => setIsAlertsModalOpen(false)}
+				/>
+			)}
 		</div>
 	);
 }

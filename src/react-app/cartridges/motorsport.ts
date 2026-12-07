@@ -1,7 +1,18 @@
-import type { ControlDef, DomainConfig, EngineeringInsight } from "../types/telemetry";
+import type {
+	ControlDef,
+	DomainConfig,
+	EngineeringInsight,
+	InsightSeverity,
+	TelemetryAlert,
+} from "../types/telemetry";
 import {
+	type AlertCategoryDef,
+	assembleAlertReport,
+	collectFlagEpisodes,
+	computeEpisodeStats,
 	findExtremeWindow,
 	findFlagClusters,
+	formatAxisRange,
 	formatMetricSuffix,
 	resolveParams,
 } from "./analysisHelpers";
@@ -38,6 +49,7 @@ export const motorsportCartridge: DomainConfig = {
 	xColumn: "distance_m",
 	xLabel: "Track Distance",
 	xUnit: "m",
+	playbackTimeColumn: "lap_time_s",
 	controls: MOTORSPORT_CONTROLS,
 	spatial: {
 		title: "Circuit Projection (Lap B vs Lap A)",
@@ -287,6 +299,7 @@ FROM deltas;
 		) AS speed_kph,
 		b.throttle,
 		b.brake,
+		ROUND(COALESCE(b.lap_time_s, a.lap_time_s), 3) AS lap_time_s,
 		ROUND(b.lap_time_s - a.lap_time_s, 4) AS delta_t,
 		ROUND(b.speed_kph - a.speed_kph, 2) AS speed_delta_kph,
 		ROUND((POWER(b.speed_kph / 3.6, 2) * b.signed_kappa * 3.5) / 9.81, 2) AS lat_g,
@@ -326,6 +339,7 @@ SELECT
 	ROUND(speed_kph, 2) AS speed_kph,
 	throttle,
 	brake,
+	lap_time_s,
 	delta_t,
 	speed_delta_kph,
 	lat_g,
@@ -491,5 +505,193 @@ ORDER BY distance_m;`;
 		}
 
 		return insights;
+	},
+	analyzeAlerts: (result, params, rangeFilter) => {
+		const { brakeThreshold, smoothWindow } = resolveParams(
+			MOTORSPORT_CONTROLS,
+			params,
+		);
+		const xArr = result.columnData.distance_m;
+		const flagArr = result.columnData.is_braking_zone;
+		const brakeArr = result.columnData.brake;
+		const peakBrakeCutoff = Math.max(brakeThreshold + 15, 88);
+
+		const categoryDefs: Record<string, AlertCategoryDef> = {
+			"heavy-trail-brake": {
+				label: "Heavy Trail-Braking Stop",
+				description: `Peak brake pressure ≥ ${peakBrakeCutoff}% overlapping high lateral load (≥ 1.0 G), pushing combined front-axle grip near lockup.`,
+				severity: "critical",
+			},
+			"time-loss-brake": {
+				label: "Speed-Deficit Braking Zone",
+				description: `Braking zone above ${brakeThreshold}% where Lap B trails Lap A velocity, costing straight or apex time.`,
+				severity: "warning",
+			},
+			"straight-threshold": {
+				label: "Straight Threshold Stab",
+				description: `High hydraulic braking peak (≥ ${peakBrakeCutoff}%) with low lateral load (< 1.0 G), concentrating longitudinal deceleration and rotor heat.`,
+				severity: "warning",
+			},
+			"corner-entry-modulation": {
+				label: "Corner-Entry Modulation",
+				description: `Controlled braking above ${brakeThreshold}% below peak lockup pressure to scrub entry speed or pitch the front axle.`,
+				severity: "info",
+			},
+			"braking-zone-flag": {
+				label: "Flagged Braking Point",
+				description: `Samples flagged with is_braking_zone = 1 above the ${brakeThreshold}% brake threshold.`,
+				severity: "warning",
+			},
+		};
+		const categoryOrder = [
+			"heavy-trail-brake",
+			"time-loss-brake",
+			"straight-threshold",
+			"corner-entry-modulation",
+			"braking-zone-flag",
+		];
+
+		const episodes = collectFlagEpisodes(
+			xArr,
+			flagArr,
+			brakeArr,
+			result.rowCount,
+			40,
+			120,
+			"max",
+			rangeFilter,
+		);
+
+		const alerts: TelemetryAlert[] = episodes.map((ep, idx) => {
+			const brakeStats = computeEpisodeStats(brakeArr, ep.indices);
+			const speedStats = computeEpisodeStats(
+				result.columnData.speed_kph,
+				ep.indices,
+			);
+			const latGStats = computeEpisodeStats(result.columnData.lat_g, ep.indices);
+			const longGStats = computeEpisodeStats(
+				result.columnData.long_g,
+				ep.indices,
+			);
+			const spdDeltaStats = computeEpisodeStats(
+				result.columnData.speed_delta_kph,
+				ep.indices,
+			);
+
+			const maxBrake = brakeStats?.max ?? null;
+			const maxAbsLatG = latGStats
+				? Math.max(Math.abs(latGStats.min), Math.abs(latGStats.max))
+				: null;
+			const avgSpdDelta = spdDeltaStats?.avg ?? null;
+			const speedDrop =
+				speedStats && speedStats.count >= 2
+					? speedStats.first - speedStats.min
+					: null;
+			const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, "m");
+
+			let categoryId = "braking-zone-flag";
+			let severity: InsightSeverity = "warning";
+			let title = `Braking Zone #${idx + 1}`;
+			let cause = `Brake pressure met or exceeded ${brakeThreshold}% across this track sector.`;
+			let recommendation =
+				"Compare entry speed and brake release slope against Lap A to optimize corner exit velocity.";
+
+			if (
+				maxBrake !== null &&
+				maxBrake >= peakBrakeCutoff &&
+				maxAbsLatG !== null &&
+				maxAbsLatG >= 1.0
+			) {
+				categoryId = "heavy-trail-brake";
+				severity = "critical";
+				title = `Heavy Trail-Braking Zone (${Math.round(ep.rawStartX).toLocaleString()} m)`;
+				cause = `Full hydraulic pressure (${maxBrake.toFixed(0)}%) coincides with ${maxAbsLatG.toFixed(2)} G lateral cornering load${speedDrop !== null && speedDrop > 5 ? `, scrubbing ${speedDrop.toFixed(0)} km/h into the apex` : ""}.`;
+				recommendation =
+					"Shift brake bias 1–2% rearward, bleed peak hydraulic pressure cleanly as steering angle builds, and monitor front-rotor temperatures.";
+			} else if (avgSpdDelta !== null && avgSpdDelta < -1.0) {
+				categoryId = "time-loss-brake";
+				severity = "warning";
+				title = `Speed-Loss Braking Zone (${Math.round(ep.rawStartX).toLocaleString()} m)`;
+				cause = `Lap B averages ${avgSpdDelta.toFixed(1)} km/h slower than Lap A while braking above ${brakeThreshold}%, shedding momentum earlier than reference.`;
+				recommendation =
+					"Delay initial brake application by 5–10 m, release pressure earlier toward the apex, and get back to throttle sooner.";
+			} else if (maxBrake !== null && maxBrake >= peakBrakeCutoff) {
+				categoryId = "straight-threshold";
+				severity = "warning";
+				title = `Straight-Line Threshold Stab (${Math.round(ep.rawStartX).toLocaleString()} m)`;
+				cause = `Sharp hydraulic peak (${maxBrake.toFixed(0)}%) in low-lateral-G alignment${maxAbsLatG !== null ? ` (${maxAbsLatG.toFixed(2)} G lat)` : ""} maximizes longitudinal weight transfer${longGStats ? ` (${longGStats.min.toFixed(1)} G decel)` : ""}.`;
+				recommendation =
+					"Ensure straight-line brake application reaches peak pressure rapidly without triggering front lockup, then modulate cleanly off the pedal.";
+			} else if (maxBrake !== null) {
+				categoryId = "corner-entry-modulation";
+				severity = "info";
+				title = `Corner-Entry Brake Scrub (${Math.round(ep.rawStartX).toLocaleString()} m)`;
+				cause = `Moderate brake pressure (peak ${maxBrake.toFixed(0)}%) exceeds the ${brakeThreshold}% marker briefly to settle front aero pitch or trim entry speed.`;
+				recommendation =
+					"Test carrying higher minimum apex speed with a lighter lift or shorter brake dab if rear stability allows.";
+			}
+
+			const facts: Array<{ label: string; value: string }> = [
+				{ label: "Brake Pts", value: ep.pointCount.toLocaleString() },
+				{ label: "Sector", value: rangeText },
+			];
+			if (maxBrake !== null) {
+				facts.push({ label: "Peak Brake", value: `${maxBrake.toFixed(0)}%` });
+			}
+			if (speedStats) {
+				facts.push({
+					label: "Speed",
+					value:
+						speedStats.first - speedStats.min >= 3
+							? `${speedStats.first.toFixed(0)} → ${speedStats.min.toFixed(0)} km/h`
+							: `${speedStats.avg.toFixed(0)} km/h`,
+				});
+			}
+			if (maxAbsLatG !== null) {
+				facts.push({ label: "Peak Lat", value: `${maxAbsLatG.toFixed(2)} G` });
+			}
+			if (avgSpdDelta !== null) {
+				facts.push({
+					label: "Lap B Δ",
+					value: `${avgSpdDelta >= 0 ? "+" : ""}${avgSpdDelta.toFixed(1)} km/h`,
+				});
+			}
+
+			const explanation =
+				maxBrake !== null
+					? `${ep.pointCount.toLocaleString()} samples across ${rangeText} held sustained braking ≥ ${brakeThreshold}%, peaking at ${maxBrake.toFixed(1)}% hydraulic pressure.`
+					: `${ep.pointCount.toLocaleString()} samples across ${rangeText} triggered the braking-zone flag (is_braking_zone = 1).`;
+
+			return {
+				id: `ms-alert-${idx}`,
+				categoryId,
+				categoryLabel: categoryDefs[categoryId].label,
+				title,
+				severity,
+				pointCount: ep.pointCount,
+				startX: ep.rawStartX,
+				endX: ep.rawEndX,
+				focusStartX: ep.startX,
+				focusEndX: ep.endX,
+				peakIndex: ep.peakIndex,
+				metricBadge:
+					maxBrake !== null
+						? `${maxBrake.toFixed(0)}% brake${longGStats ? ` · ${longGStats.min.toFixed(1)} G` : ""}`
+						: `${ep.pointCount} pts`,
+				thresholdLabel: `Threshold: brake >= ${brakeThreshold}%`,
+				telemetryFacts: facts,
+				explanation,
+				cause,
+				recommendation,
+			};
+		});
+
+		return assembleAlertReport(
+			"Heavy Braking Alerts",
+			`Flagged for sustained braking samples where brake >= ${brakeThreshold}% (speed smoothed over ${smoothWindow} pts)`,
+			categoryDefs,
+			categoryOrder,
+			alerts,
+		);
 	},
 };

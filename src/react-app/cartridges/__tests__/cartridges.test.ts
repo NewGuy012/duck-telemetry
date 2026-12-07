@@ -4,6 +4,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CARTRIDGES, getCartridgeById } from "../index";
 import {
+	analyzeCartridgeAlerts,
+	collectFlagEpisodes,
 	findExtremeWindow,
 	findFlagClusters,
 	getDefaultParams,
@@ -199,7 +201,7 @@ describe("Engineer's Analysis Helpers & Cartridge Insights", () => {
 	});
 });
 
-describe("Cloudflare Worker Isolation Guardrail", () => {
+describe("Cloudflare Worker & Cartridge Isolation Guardrails", () => {
 	test("src/worker/ never imports @duckdb/duckdb-wasm", () => {
 		const workerDir = resolve(import.meta.dir, "../../../worker");
 		const files = readdirSync(workerDir).filter((f) => f.endsWith(".ts"));
@@ -208,5 +210,193 @@ describe("Cloudflare Worker Isolation Guardrail", () => {
 			const content = readFileSync(resolve(workerDir, file), "utf8");
 			expect(content).not.toContain("@duckdb/duckdb-wasm");
 		}
+	});
+
+	test("src/react-app/components/ never imports from cartridges/", () => {
+		const compDir = resolve(import.meta.dir, "../../components");
+		const files = readdirSync(compDir).filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"));
+		expect(files.length).toBeGreaterThan(0);
+		for (const file of files) {
+			const content = readFileSync(resolve(compDir, file), "utf8");
+			expect(content).not.toContain("cartridges");
+		}
+	});
+});
+
+describe("Categorized Alert Reports & Episode Extraction", () => {
+	test("collectFlagEpisodes handles rangeFilter and unsorted custom SQL rows", () => {
+		const x = [200, 10, 110, 20, 100];
+		const flags = [0, 1, 1, 1, 1];
+		const vals = [15, 70, 95, 82, 90];
+
+		const allEpisodes = collectFlagEpisodes(x, flags, vals, x.length, 15, 5, "max");
+		expect(allEpisodes.length).toBe(2);
+		expect(allEpisodes[0].pointCount).toBe(2);
+		expect(allEpisodes[0].peakValue).toBe(95);
+		expect(allEpisodes.reduce((acc, ep) => acc + ep.pointCount, 0)).toBe(4);
+
+		const slicedEpisodes = collectFlagEpisodes(
+			x,
+			flags,
+			vals,
+			x.length,
+			15,
+			5,
+			"max",
+			{ startVal: 50, endVal: 150 },
+		);
+		expect(slicedEpisodes.length).toBe(1);
+		expect(slicedEpisodes[0].pointCount).toBe(2);
+		expect(slicedEpisodes[0].rawStartX).toBe(100);
+		expect(slicedEpisodes[0].rawEndX).toBe(110);
+	});
+
+	test("categorizes and explains EV thermal alerts across physical modes", () => {
+		const ev = getCartridgeById("ev");
+		const report = analyzeCartridgeAlerts(
+			ev,
+			{
+				columns: [
+					"bucket_s",
+					"cell_temp_c",
+					"power_kw",
+					"current_a",
+					"elevation_m",
+					"soc_pct",
+					"is_thermal_alert",
+				],
+				columnData: {
+					bucket_s: [100, 105, 500, 505, 900, 905, 1300],
+					cell_temp_c: [43.2, 43.4, 43.8, 44.0, 42.6, 42.8, 46.2],
+					power_kw: [62, 65, -45, -68, 12, 8, 55],
+					current_a: [158, 165, -110, -170, 30, 20, 140],
+					elevation_m: [320, 355, 680, 610, 400, 398, 520],
+					soc_pct: [80, 79, 76, 77, 74, 74, 70],
+					is_thermal_alert: [1, 1, 1, 1, 1, 1, 1],
+				},
+				rowCount: 7,
+				executionTimeMs: 1,
+				sql: "",
+			},
+			{ bucketSeconds: 5, tempAlertC: 42 },
+		);
+
+		expect(report.totalFlaggedPoints).toBe(7);
+		expect(report.alerts.length).toBe(4);
+		expect(report.categories.map((c) => c.id)).toEqual([
+			"critical-overtemp",
+			"regen-while-hot",
+			"climb-discharge",
+			"thermal-soak",
+		]);
+		for (const alert of report.alerts) {
+			expect(alert.explanation.length).toBeGreaterThan(20);
+			expect(alert.cause.length).toBeGreaterThan(20);
+			expect(alert.recommendation.length).toBeGreaterThan(20);
+		}
+	});
+
+	test("categorizes Aerospace G-load, EGT, compound, and landing alerts", () => {
+		const aero = getCartridgeById("aerospace");
+		const report = analyzeCartridgeAlerts(
+			aero,
+			{
+				columns: [
+					"time_s",
+					"g_force",
+					"egt_c",
+					"flight_phase",
+					"altitude_ft",
+					"n1_pct",
+					"is_anomaly",
+				],
+				columnData: {
+					time_s: [80, 82, 1700, 1702, 1800, 1805, 2910],
+					g_force: [1.1, 1.15, 0.38, 0.41, 1.75, 1.1, 1.68],
+					egt_c: [825, 822, 745, 748, 760, 860, 740],
+					flight_phase: [
+						"Takeoff",
+						"Takeoff",
+						"Turbulence",
+						"Turbulence",
+						"Turbulence",
+						"Turbulence",
+						"Landing",
+					],
+					altitude_ft: [1200, 1400, 35000, 35000, 35000, 35000, 50],
+					n1_pct: [96, 95, 77, 77, 78, 79, 55],
+					is_anomaly: [1, 1, 1, 1, 1, 1, 1],
+				},
+				rowCount: 7,
+				executionTimeMs: 1,
+				sql: "",
+			},
+			{ gForceLimit: 1.55, egtLimit: 810 },
+		);
+
+		expect(report.totalFlaggedPoints).toBe(7);
+		expect(report.categories.map((c) => c.id)).toEqual([
+			"compound-excursion",
+			"egt-overtemp",
+			"landing-g-spike",
+			"g-load-turbulence",
+		]);
+		const unloaded = report.alerts.find((a) => a.categoryId === "g-load-turbulence");
+		expect(unloaded?.title).toContain("Unloaded Gust");
+	});
+
+	test("categorizes Motorsport braking zones and degrades gracefully on sparse custom SQL", () => {
+		const ms = getCartridgeById("motorsport");
+		const report = analyzeCartridgeAlerts(
+			ms,
+			{
+				columns: [
+					"distance_m",
+					"brake",
+					"speed_kph",
+					"lat_g",
+					"long_g",
+					"speed_delta_kph",
+					"is_braking_zone",
+				],
+				columnData: {
+					distance_m: [1000, 1010, 2000, 2010, 3000, 4000],
+					brake: [98, 95, 92, 90, 70, 75],
+					speed_kph: [290, 180, 300, 220, 270, 285],
+					lat_g: [1.3, 1.25, 0.25, 0.3, 0.4, 0.5],
+					long_g: [-2.4, -2.2, -2.1, -1.9, -1.0, -1.2],
+					speed_delta_kph: [4, 5, 3, 2, -3.5, 2.0],
+					is_braking_zone: [1, 1, 1, 1, 1, 1],
+				},
+				rowCount: 6,
+				executionTimeMs: 1,
+				sql: "",
+			},
+			{ brakeThreshold: 65, smoothWindow: 5 },
+		);
+
+		expect(report.totalFlaggedPoints).toBe(6);
+		expect(report.categories.map((c) => c.id)).toEqual([
+			"heavy-trail-brake",
+			"time-loss-brake",
+			"straight-threshold",
+			"corner-entry-modulation",
+		]);
+
+		// Custom SQL missing axis & metric columns should still summarize flagged points
+		const sparseReport = analyzeCartridgeAlerts(
+			ms,
+			{
+				columns: ["is_braking_zone"],
+				columnData: { is_braking_zone: [0, 1, 1, 0, 1] },
+				rowCount: 5,
+				executionTimeMs: 1,
+				sql: "SELECT is_braking_zone FROM ...",
+			},
+			{ brakeThreshold: 65, smoothWindow: 5 },
+		);
+		expect(sparseReport.totalFlaggedPoints).toBe(3);
+		expect(sparseReport.alerts.length).toBe(1);
+		expect(sparseReport.alerts[0].explanation).toContain("3 rows");
 	});
 });

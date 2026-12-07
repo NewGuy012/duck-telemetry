@@ -1,7 +1,18 @@
-import type { ControlDef, DomainConfig, EngineeringInsight } from "../types/telemetry";
+import type {
+	ControlDef,
+	DomainConfig,
+	EngineeringInsight,
+	InsightSeverity,
+	TelemetryAlert,
+} from "../types/telemetry";
 import {
+	type AlertCategoryDef,
+	assembleAlertReport,
+	collectFlagEpisodes,
+	computeEpisodeStats,
 	findExtremeWindow,
 	findFlagClusters,
+	formatAxisRange,
 	formatMetricSuffix,
 	resolveParams,
 } from "./analysisHelpers";
@@ -37,6 +48,7 @@ export const evCartridge: DomainConfig = {
 	xColumn: "bucket_s",
 	xLabel: "Elapsed Drive Time",
 	xUnit: "s",
+	playbackTimeColumn: "bucket_s",
 	controls: EV_CONTROLS,
 	spatial: {
 		title: "Mountain Drive Route (km)",
@@ -386,5 +398,186 @@ ORDER BY bucket_s;`;
 		}
 
 		return insights;
+	},
+	analyzeAlerts: (result, params, rangeFilter) => {
+		const { bucketSeconds, tempAlertC } = resolveParams(EV_CONTROLS, params);
+		const xArr = result.columnData.bucket_s;
+		const flagArr = result.columnData.is_thermal_alert;
+		const tempArr = result.columnData.cell_temp_c;
+
+		const categoryDefs: Record<string, AlertCategoryDef> = {
+			"critical-overtemp": {
+				label: "Critical Over-Temp",
+				description: `Peak cell temperature reaches ≥ ${(tempAlertC + 3).toFixed(0)} °C (+3 °C over threshold) or ≥ 45 °C, entering rapid SEI aging and mandatory power derating territory.`,
+				severity: "critical",
+			},
+			"regen-while-hot": {
+				label: "High-Temp Regen Charging",
+				description: `Regenerative braking feeds negative charging current into cells already at or above ${tempAlertC} °C, elevating lithium-plating and thermal-runaway margin risks.`,
+				severity: "warning",
+			},
+			"climb-discharge": {
+				label: "Climb-Load Joule Heating",
+				description: `Sustained uphill pack discharge drives high current (I²R resistive heating) that pushes cell temperature past the ${tempAlertC} °C threshold.`,
+				severity: "warning",
+			},
+			"thermal-soak": {
+				label: "Thermal Soak / Cooling Lag",
+				description: `Thermal inertia keeps cells above ${tempAlertC} °C under moderate or mixed load after earlier climb heating while coolant heat rejection catches up.`,
+				severity: "info",
+			},
+			"threshold-exceedance": {
+				label: "Thermal Threshold Exceedance",
+				description: `Samples flagged with is_thermal_alert = 1 above the active ${tempAlertC} °C temperature threshold.`,
+				severity: "warning",
+			},
+		};
+		const categoryOrder = [
+			"critical-overtemp",
+			"regen-while-hot",
+			"climb-discharge",
+			"thermal-soak",
+			"threshold-exceedance",
+		];
+
+		const mergeGap = Math.max(25, bucketSeconds * 2);
+		const episodes = collectFlagEpisodes(
+			xArr,
+			flagArr,
+			tempArr,
+			result.rowCount,
+			mergeGap,
+			120,
+			"max",
+			rangeFilter,
+		);
+
+		const alerts: TelemetryAlert[] = episodes.map((ep, idx) => {
+			const tempStats = computeEpisodeStats(tempArr, ep.indices);
+			const powerStats = computeEpisodeStats(
+				result.columnData.power_kw,
+				ep.indices,
+			);
+			const currentStats = computeEpisodeStats(
+				result.columnData.current_a,
+				ep.indices,
+			);
+			const elevStats = computeEpisodeStats(
+				result.columnData.elevation_m,
+				ep.indices,
+			);
+			const socStats = computeEpisodeStats(result.columnData.soc_pct, ep.indices);
+
+			const peakTemp = tempStats?.max ?? null;
+			const excess = peakTemp !== null ? peakTemp - tempAlertC : null;
+			const avgPower = powerStats?.avg ?? null;
+			const elevDelta =
+				elevStats && elevStats.count >= 2
+					? elevStats.last - elevStats.first
+					: null;
+			const elevText =
+				elevDelta !== null
+					? `${elevStats!.first.toFixed(0)} → ${elevStats!.last.toFixed(0)} m (${elevDelta >= 0 ? "+" : ""}${elevDelta.toFixed(0)} m)`
+					: null;
+
+			let categoryId = "threshold-exceedance";
+			let severity: InsightSeverity = "warning";
+			let title = `Thermal Excursion #${idx + 1}`;
+			let cause =
+				"Pack temperature exceeded the active thermal alert threshold during this drive window.";
+			let recommendation =
+				"Increase battery coolant pump and radiator fan duty and monitor thermal delta until cells cool below threshold.";
+
+			if (peakTemp !== null && (peakTemp >= tempAlertC + 3 || peakTemp >= 45)) {
+				categoryId = "critical-overtemp";
+				severity = "critical";
+				title = "Critical Pack Over-Temperature";
+				cause = `Cumulative heat generation outpaced cooling rejection, pushing peak cell temperature +${excess!.toFixed(1)} °C past ${tempAlertC} °C${powerStats ? ` (avg power ${powerStats.avg >= 0 ? "+" : ""}${powerStats.avg.toFixed(1)} kW)` : ""}.`;
+				recommendation =
+					"Apply immediate discharge/regen power derating, command 100% chiller and coolant pump flow, and avoid high C-rate surges.";
+			} else if (avgPower !== null && avgPower < -5) {
+				categoryId = "regen-while-hot";
+				severity = excess !== null && excess >= 1.5 ? "critical" : "warning";
+				title = "Hot-Cell Regenerative Braking";
+				cause = `Steep descent${elevText ? ` (${elevText})` : ""} drives net regenerative charging (avg ${avgPower.toFixed(1)} kW, peak ${powerStats!.min.toFixed(1)} kW) back into cells already above ${tempAlertC} °C.`;
+				recommendation =
+					"Taper maximum regen charging kW proportionally above 40 °C (and high SoC) while blending friction brakes on long descents.";
+			} else if (
+				avgPower !== null &&
+				(avgPower >= 35 || (currentStats !== null && currentStats.max >= 120))
+			) {
+				categoryId = "climb-discharge";
+				severity = "warning";
+				title = "Climb-Load Discharge Heating";
+				cause = `Sustained climb power${elevText ? ` (${elevText})` : ""} draws heavy discharge current${currentStats ? ` (up to ${currentStats.max.toFixed(0)} A)` : ""} and +${powerStats!.max.toFixed(1)} kW peak load, elevating I²R Joule heating.`;
+				recommendation =
+					"Pre-cool battery cells before steep grades, ramp coolant circulation early, and cap sustained climb C-rate.";
+			} else if (powerStats !== null) {
+				categoryId = "thermal-soak";
+				severity = excess !== null && excess >= 1.5 ? "warning" : "info";
+				title = "Post-Load Thermal Soak";
+				cause = `Cell thermal mass retains prior climb heat even under moderate/mixed load (avg ${avgPower!.toFixed(1)} kW, peak +${powerStats.max.toFixed(1)} kW), delaying return below ${tempAlertC} °C.`;
+				recommendation =
+					"Extend post-climb cooling fan/pump hysteresis so coolant loop continues rejecting core heat after power tapers.";
+			}
+
+			const facts: Array<{ label: string; value: string }> = [
+				{ label: "Buckets", value: ep.pointCount.toLocaleString() },
+				{ label: "Window", value: formatAxisRange(ep.rawStartX, ep.rawEndX, "s") },
+			];
+			if (tempStats) {
+				facts.push({
+					label: "Temp Range",
+					value: `${tempStats.min.toFixed(1)}–${tempStats.max.toFixed(1)} °C`,
+				});
+			}
+			if (powerStats) {
+				facts.push({
+					label: "Avg Power",
+					value: `${powerStats.avg >= 0 ? "+" : ""}${powerStats.avg.toFixed(1)} kW`,
+				});
+			}
+			if (elevText) facts.push({ label: "Elevation", value: elevText });
+			if (socStats) {
+				facts.push({ label: "Min SoC", value: `${socStats.min.toFixed(1)}%` });
+			}
+
+			const rangeText = formatAxisRange(ep.rawStartX, ep.rawEndX, "s");
+			const explanation =
+				peakTemp !== null
+					? `${ep.pointCount.toLocaleString()} time buckets across ${rangeText} reached or exceeded ${tempAlertC} °C, peaking at ${peakTemp.toFixed(1)} °C (+${excess!.toFixed(1)} °C above threshold).`
+					: `${ep.pointCount.toLocaleString()} time buckets across ${rangeText} triggered the thermal alert flag (is_thermal_alert = 1).`;
+
+			return {
+				id: `ev-alert-${idx}`,
+				categoryId,
+				categoryLabel: categoryDefs[categoryId].label,
+				title,
+				severity,
+				pointCount: ep.pointCount,
+				startX: ep.rawStartX,
+				endX: ep.rawEndX,
+				focusStartX: ep.startX,
+				focusEndX: ep.endX,
+				peakIndex: ep.peakIndex,
+				metricBadge:
+					peakTemp !== null
+						? `${peakTemp.toFixed(1)} °C (+${excess!.toFixed(1)} °C)`
+						: `${ep.pointCount} buckets`,
+				thresholdLabel: `Threshold: cell_temp_c >= ${tempAlertC} °C`,
+				telemetryFacts: facts,
+				explanation,
+				cause,
+				recommendation,
+			};
+		});
+
+		return assembleAlertReport(
+			"EV Thermal Alerts",
+			`Flagged when bucket peak cell_temp_c >= ${tempAlertC} °C (${bucketSeconds}s downsampling buckets)`,
+			categoryDefs,
+			categoryOrder,
+			alerts,
+		);
 	},
 };

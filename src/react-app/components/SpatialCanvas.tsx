@@ -9,7 +9,15 @@ import {
 	type MouseEvent,
 	type PointerEvent,
 } from "react";
-import { Focus, MapPin, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import {
+	ChevronRight,
+	Focus,
+	MapPin,
+	RotateCcw,
+	X,
+	ZoomIn,
+	ZoomOut,
+} from "lucide-react";
 import type {
 	QueryResult,
 	SpatialConfig,
@@ -52,6 +60,8 @@ interface SpatialCanvasProps {
 	onToggleOpen: () => void;
 	onChangeSlice?: (next: SliceWindow) => void;
 	onHoverIndex?: (index: number | null) => void;
+	onOpenAlerts?: () => void;
+	isPlaying?: boolean;
 	isLoading?: boolean;
 }
 
@@ -234,6 +244,8 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			onToggleOpen,
 			onChangeSlice,
 			onHoverIndex,
+			onOpenAlerts,
+			isPlaying = false,
 			isLoading = false,
 		},
 		ref,
@@ -833,6 +845,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					}
 				}
 
+				if (isPlaying) return;
 				const container = containerRef.current;
 				if (!container) return;
 				const rect = container.getBoundingClientRect();
@@ -852,7 +865,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					}
 				});
 			},
-			[findNearestTrackIndex, renderOverlay, onHoverIndex],
+			[isPlaying, findNearestTrackIndex, renderOverlay, onHoverIndex],
 		);
 
 		const handlePointerUp = useCallback((e: PointerEvent<HTMLDivElement>) => {
@@ -863,7 +876,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		}, []);
 
 		const handlePointerLeave = useCallback(() => {
-			if (panDragRef.current) return;
+			if (panDragRef.current || isPlaying) return;
 			if (rafHoverRef.current !== null) {
 				window.cancelAnimationFrame(rafHoverRef.current);
 				rafHoverRef.current = null;
@@ -871,7 +884,7 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 			lastHoverIdxRef.current = null;
 			renderOverlay(null);
 			onHoverIndex?.(null);
-		}, [renderOverlay, onHoverIndex]);
+		}, [isPlaying, renderOverlay, onHoverIndex]);
 
 		const handleCanvasClick = useCallback(
 			(e: MouseEvent<HTMLDivElement>) => {
@@ -951,16 +964,22 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					isOpen && (
 						<>
 							{config.flagLabel && flaggedCount > 0 && (
-								<span
-									title="Points exceeding active threshold parameter"
-									className="hidden sm:inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300"
+								<button
+									type="button"
+									onClick={onOpenAlerts}
+									title={`Categorize and explain ${flaggedCount.toLocaleString()} ${config.flagLabel}`}
+									aria-label={`Inspect ${flaggedCount.toLocaleString()} ${config.flagLabel}`}
+									className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-rose-700 dark:text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 transition-colors cursor-pointer"
 								>
 									<span
-										className="h-1.5 w-1.5 rounded-full"
+										className="h-1.5 w-1.5 rounded-full shrink-0"
 										style={{ backgroundColor: config.flagColor ?? "#f43f5e" }}
 									/>
-									{flaggedCount.toLocaleString()} {config.flagLabel}
-								</span>
+									<span>
+										{flaggedCount.toLocaleString()} {config.flagLabel}
+									</span>
+									<ChevronRight className="h-2.5 w-2.5 opacity-75 shrink-0" />
+								</button>
 							)}
 							<label className="flex items-center gap-1.5 text-[11px] text-slate-400">
 								<span className="hidden lg:inline font-medium">Color</span>

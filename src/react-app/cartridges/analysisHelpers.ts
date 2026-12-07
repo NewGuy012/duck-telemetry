@@ -1,4 +1,14 @@
-import type { ControlDef, TelemetryColumn } from "../types/telemetry";
+import type {
+	AlertCategorySummary,
+	AlertReport,
+	ControlDef,
+	DomainConfig,
+	InsightSeverity,
+	QueryResult,
+	TelemetryAlert,
+	TelemetryColumn,
+	XRangeFilter,
+} from "../types/telemetry";
 import { clamp, getAxisBounds } from "../utils/slice";
 
 export type MetricMode = "max" | "min" | "maxAbs";
@@ -17,6 +27,28 @@ export interface FlagClusterResult {
 	peakValue: number;
 	pointCount: number;
 }
+
+export interface FlagEpisode {
+	rawStartX: number;
+	rawEndX: number;
+	startX: number;
+	endX: number;
+	peakIndex: number;
+	peakValue: number;
+	pointCount: number;
+	indices: number[];
+}
+
+export interface ColumnEpisodeStats {
+	count: number;
+	min: number;
+	max: number;
+	avg: number;
+	first: number;
+	last: number;
+}
+
+export type AlertCategoryDef = Omit<AlertCategorySummary, "id">;
 
 function stepDecimals(step: number): number {
 	const s = String(step);
@@ -104,8 +136,42 @@ export function findExtremeWindow(
 	};
 }
 
-/** Groups nearby flagged rows (`flag >= 1`) and sorts clusters by peak metric magnitude descending. */
-export function findFlagClusters(
+export function formatAxisValue(v: number): string {
+	return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
+}
+
+export function formatAxisRange(startX: number, endX: number, unit: string): string {
+	const s = formatAxisValue(startX);
+	const e = formatAxisValue(endX);
+	const suffix = unit ? ` ${unit}` : "";
+	return s === e ? `${s}${suffix}` : `${s}–${e}${suffix}`;
+}
+
+export function countFlaggedRows(
+	flagArr: TelemetryColumn | undefined,
+	xArr: TelemetryColumn | undefined,
+	rowCount: number,
+	rangeFilter?: XRangeFilter,
+): number {
+	if (!flagArr || rowCount <= 0) return 0;
+	const len = Math.min(rowCount, flagArr.length);
+	let count = 0;
+	for (let i = 0; i < len; i++) {
+		if (Number(flagArr[i]) < 1) continue;
+		if (rangeFilter && xArr) {
+			const xv = Number(xArr[i]);
+			if (xv < rangeFilter.startVal || xv > rangeFilter.endVal) continue;
+		}
+		count++;
+	}
+	return count;
+}
+
+/**
+ * Groups nearby flagged rows (`flag >= 1`) into episodes with exact sample indices,
+ * supporting optional axis range slicing and out-of-order custom SQL results.
+ */
+export function collectFlagEpisodes(
 	xArr: TelemetryColumn | undefined,
 	flagArr: TelemetryColumn | undefined,
 	metricArr: TelemetryColumn | undefined,
@@ -113,9 +179,32 @@ export function findFlagClusters(
 	mergeGapX: number,
 	padX: number,
 	metricMode: MetricMode = "max",
-): FlagClusterResult[] {
+	rangeFilter?: XRangeFilter,
+): FlagEpisode[] {
 	if (!xArr || !flagArr || rowCount <= 0) return [];
-	const { xMin, xMax } = getAxisBounds(xArr, rowCount);
+	const len = Math.min(rowCount, xArr.length, flagArr.length);
+	const { xMin, xMax } = getAxisBounds(xArr, len);
+
+	const flaggedIndices: number[] = [];
+	let prevX = Number.NEGATIVE_INFINITY;
+	let isSorted = true;
+
+	for (let i = 0; i < len; i++) {
+		if (Number(flagArr[i]) < 1) continue;
+		const xv = Number(xArr[i]);
+		if (!Number.isFinite(xv)) continue;
+		if (rangeFilter && (xv < rangeFilter.startVal || xv > rangeFilter.endVal)) {
+			continue;
+		}
+		if (xv < prevX) isSorted = false;
+		prevX = xv;
+		flaggedIndices.push(i);
+	}
+
+	if (flaggedIndices.length === 0) return [];
+	if (!isSorted) {
+		flaggedIndices.sort((a, b) => Number(xArr[a]) - Number(xArr[b]));
+	}
 
 	const rawClusters: Array<{
 		rawStartX: number;
@@ -123,16 +212,13 @@ export function findFlagClusters(
 		peakIndex: number;
 		peakValue: number;
 		peakScore: number;
-		pointCount: number;
+		indices: number[];
 	}> = [];
 
 	let active: (typeof rawClusters)[number] | null = null;
 
-	for (let i = 0; i < rowCount; i++) {
-		if (Number(flagArr[i]) < 1) continue;
+	for (const i of flaggedIndices) {
 		const xv = Number(xArr[i]);
-		if (!Number.isFinite(xv)) continue;
-
 		const mv = metricArr ? Number(metricArr[i]) : 1;
 		const val = Number.isFinite(mv) ? mv : 0;
 		const score = scoreMetric(val, metricMode);
@@ -145,11 +231,11 @@ export function findFlagClusters(
 				peakIndex: i,
 				peakValue: val,
 				peakScore: score,
-				pointCount: 1,
+				indices: [i],
 			};
 		} else {
 			active.rawEndX = xv;
-			active.pointCount += 1;
+			active.indices.push(i);
 			if (score > active.peakScore) {
 				active.peakScore = score;
 				active.peakIndex = i;
@@ -161,12 +247,276 @@ export function findFlagClusters(
 	if (active) rawClusters.push(active);
 
 	return rawClusters
-		.sort((a, b) => b.peakScore - a.peakScore || b.pointCount - a.pointCount)
+		.sort((a, b) => b.peakScore - a.peakScore || b.indices.length - a.indices.length)
 		.map((c) => ({
+			rawStartX: c.rawStartX,
+			rawEndX: c.rawEndX,
 			startX: Math.max(xMin, c.rawStartX - padX),
 			endX: Math.min(xMax, c.rawEndX + padX),
 			peakIndex: c.peakIndex,
 			peakValue: c.peakValue,
-			pointCount: c.pointCount,
+			pointCount: c.indices.length,
+			indices: c.indices,
 		}));
+}
+
+/** Groups nearby flagged rows (`flag >= 1`) and sorts clusters by peak metric magnitude descending. */
+export function findFlagClusters(
+	xArr: TelemetryColumn | undefined,
+	flagArr: TelemetryColumn | undefined,
+	metricArr: TelemetryColumn | undefined,
+	rowCount: number,
+	mergeGapX: number,
+	padX: number,
+	metricMode: MetricMode = "max",
+): FlagClusterResult[] {
+	return collectFlagEpisodes(
+		xArr,
+		flagArr,
+		metricArr,
+		rowCount,
+		mergeGapX,
+		padX,
+		metricMode,
+	).map(({ startX, endX, peakIndex, peakValue, pointCount }) => ({
+		startX,
+		endX,
+		peakIndex,
+		peakValue,
+		pointCount,
+	}));
+}
+
+export function computeEpisodeStats(
+	col: TelemetryColumn | undefined,
+	indices: number[],
+): ColumnEpisodeStats | null {
+	if (!col || indices.length === 0) return null;
+	let count = 0;
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	let sum = 0;
+	let first = Number.NaN;
+	let last = Number.NaN;
+
+	for (const idx of indices) {
+		const v = Number(col[idx]);
+		if (!Number.isFinite(v)) continue;
+		if (count === 0) first = v;
+		last = v;
+		if (v < min) min = v;
+		if (v > max) max = v;
+		sum += v;
+		count++;
+	}
+
+	if (count === 0) return null;
+	return { count, min, max, avg: sum / count, first, last };
+}
+
+export function countMatchingInEpisode(
+	indices: number[],
+	predicate: (index: number) => boolean,
+): number {
+	let count = 0;
+	for (const idx of indices) {
+		if (predicate(idx)) count++;
+	}
+	return count;
+}
+
+export function getDominantStringValue(
+	col: TelemetryColumn | undefined,
+	indices: number[],
+): string | null {
+	if (!col || indices.length === 0) return null;
+	const counts = new Map<string, number>();
+	let bestLabel: string | null = null;
+	let bestCount = 0;
+	for (const idx of indices) {
+		const raw = col[idx];
+		if (raw === undefined || raw === null) continue;
+		const str = String(raw).trim();
+		if (!str) continue;
+		const next = (counts.get(str) ?? 0) + 1;
+		counts.set(str, next);
+		if (next > bestCount) {
+			bestCount = next;
+			bestLabel = str;
+		}
+	}
+	return bestLabel;
+}
+
+const SEVERITY_ORDER: Record<InsightSeverity, number> = {
+	critical: 0,
+	warning: 1,
+	info: 2,
+};
+
+export function assembleAlertReport(
+	title: string,
+	ruleSummary: string,
+	categoryDefs: Record<string, AlertCategoryDef>,
+	categoryOrder: string[],
+	alerts: TelemetryAlert[],
+): AlertReport {
+	const totalFlaggedPoints = alerts.reduce((acc, a) => acc + a.pointCount, 0);
+	const presentIds = new Set(alerts.map((a) => a.categoryId));
+
+	const categories: AlertCategorySummary[] = [];
+	for (const id of categoryOrder) {
+		if (!presentIds.has(id)) continue;
+		const def = categoryDefs[id];
+		if (def) categories.push({ id, ...def });
+	}
+	for (const id of presentIds) {
+		if (categoryOrder.includes(id)) continue;
+		const def = categoryDefs[id];
+		if (def) categories.push({ id, ...def });
+	}
+
+	const sortedAlerts = [...alerts].sort(
+		(a, b) =>
+			SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+			b.pointCount - a.pointCount ||
+			a.startX - b.startX,
+	);
+
+	return {
+		title,
+		ruleSummary,
+		totalFlaggedPoints,
+		categories,
+		alerts: sortedAlerts,
+	};
+}
+
+export function buildFallbackAlertReport(
+	cartridge: DomainConfig,
+	result: QueryResult,
+	rangeFilter?: XRangeFilter,
+): AlertReport {
+	const flagCol = cartridge.spatial.flagColumn;
+	const flagLabel = cartridge.spatial.flagLabel ?? "alerts";
+	const flagArr = flagCol ? result.columnData[flagCol] : undefined;
+	const xArr = result.columnData[cartridge.xColumn];
+	const title = `${cartridge.name} Alerts`;
+
+	if (!flagCol || !flagArr) {
+		return {
+			title,
+			ruleSummary: "No alert flag column returned by the active query.",
+			totalFlaggedPoints: 0,
+			categories: [],
+			alerts: [],
+		};
+	}
+
+	const totalFlagged = countFlaggedRows(flagArr, xArr, result.rowCount, rangeFilter);
+	if (totalFlagged === 0) {
+		return {
+			title,
+			ruleSummary: `Flag column ${flagCol} = 1 (0 points flagged in current view)`,
+			totalFlaggedPoints: 0,
+			categories: [],
+			alerts: [],
+		};
+	}
+
+	const catId = "flagged-event";
+	const catDef: AlertCategoryDef = {
+		label: "Flagged Threshold Event",
+		description: `Samples where custom or cartridge SQL sets ${flagCol} = 1.`,
+		severity: "warning",
+	};
+
+	if (!xArr) {
+		return assembleAlertReport(
+			title,
+			`Flag column ${flagCol} = 1 (axis column ${cartridge.xColumn} omitted in custom query)`,
+			{ [catId]: catDef },
+			[catId],
+			[
+				{
+					id: "fallback-summary",
+					categoryId: catId,
+					categoryLabel: catDef.label,
+					title: `${totalFlagged.toLocaleString()} Flagged ${flagLabel}`,
+					severity: "warning",
+					pointCount: totalFlagged,
+					startX: Number.NaN,
+					endX: Number.NaN,
+					focusStartX: Number.NaN,
+					focusEndX: Number.NaN,
+					peakIndex: -1,
+					metricBadge: `${totalFlagged.toLocaleString()} pts`,
+					thresholdLabel: `${flagCol} = 1`,
+					telemetryFacts: [{ label: "Flagged Samples", value: totalFlagged.toLocaleString() }],
+					explanation: `The active query returned ${totalFlagged.toLocaleString()} rows with ${flagCol} = 1, without the ${cartridge.xColumn} axis column needed to localize individual episodes.`,
+					cause: "Custom SQL omitted the cartridge axis column or domain metric columns.",
+					recommendation: `Include ${cartridge.xColumn} and domain metric columns in your SELECT list (or reset SQL) to inspect per-event range and root-cause telemetry.`,
+				},
+			],
+		);
+	}
+
+	const { xMin, xMax } = getAxisBounds(xArr, result.rowCount);
+	const span = Math.max(xMax - xMin, 1);
+	const episodes = collectFlagEpisodes(
+		xArr,
+		flagArr,
+		undefined,
+		result.rowCount,
+		span * 0.015,
+		span * 0.03,
+		"max",
+		rangeFilter,
+	);
+
+	const alerts: TelemetryAlert[] = episodes.map((ep, idx) => ({
+		id: `fallback-${idx}`,
+		categoryId: catId,
+		categoryLabel: catDef.label,
+		title: `Flagged Segment #${idx + 1}`,
+		severity: "warning",
+		pointCount: ep.pointCount,
+		startX: ep.rawStartX,
+		endX: ep.rawEndX,
+		focusStartX: ep.startX,
+		focusEndX: ep.endX,
+		peakIndex: ep.peakIndex,
+		metricBadge: `${ep.pointCount.toLocaleString()} pts`,
+		thresholdLabel: `${flagCol} = 1`,
+		telemetryFacts: [
+			{ label: "Range", value: formatAxisRange(ep.rawStartX, ep.rawEndX, cartridge.xUnit) },
+			{ label: "Samples", value: ep.pointCount.toLocaleString() },
+		],
+		explanation: `Grouped ${ep.pointCount.toLocaleString()} contiguous or nearby ${flagLabel} (${flagCol} = 1) across ${formatAxisRange(ep.rawStartX, ep.rawEndX, cartridge.xUnit)}.`,
+		cause: "Active SQL condition flagged these samples above the configured threshold.",
+		recommendation: "Focus on this segment in the map and trace view or restore default SQL columns for deeper metric diagnosis.",
+	}));
+
+	return assembleAlertReport(title, `Flag column ${flagCol} = 1`, { [catId]: catDef }, [catId], alerts);
+}
+
+export function analyzeCartridgeAlerts(
+	cartridge: DomainConfig,
+	result: QueryResult,
+	params: Record<string, number>,
+	rangeFilter?: XRangeFilter,
+): AlertReport {
+	if (cartridge.analyzeAlerts) {
+		const report = cartridge.analyzeAlerts(result, params, rangeFilter);
+		if (report.totalFlaggedPoints > 0) return report;
+		// Fall back if custom SQL still flags rows via flagColumn while cartridge metrics were removed.
+		const flagCol = cartridge.spatial.flagColumn;
+		const flagArr = flagCol ? result.columnData[flagCol] : undefined;
+		const xArr = result.columnData[cartridge.xColumn];
+		if (countFlaggedRows(flagArr, xArr, result.rowCount, rangeFilter) > 0) {
+			return buildFallbackAlertReport(cartridge, result, rangeFilter);
+		}
+		return report;
+	}
+	return buildFallbackAlertReport(cartridge, result, rangeFilter);
 }
