@@ -65,17 +65,15 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 		);
 		const [size, setSize] = useState({ width: 0, height: 0 });
 
-		// Reset color selection when cartridge config changes
-		useEffect(() => {
-			setSelectedColorCol(config.defaultColorColumn);
-		}, [config.defaultColorColumn]);
-
 		const activeColorOption = useMemo(() => {
 			return (
 				config.colorOptions.find((o) => o.column === selectedColorCol) ??
+				config.colorOptions.find(
+					(o) => o.column === config.defaultColorColumn,
+				) ??
 				config.colorOptions[0]
 			);
-		}, [config.colorOptions, selectedColorCol]);
+		}, [config.colorOptions, config.defaultColorColumn, selectedColorCol]);
 
 		// Measure container cleanly with ResizeObserver
 		useEffect(() => {

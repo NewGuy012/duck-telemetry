@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronUp, Terminal } from "lucide-react";
 import { useDuckDB } from "./db/useDuckDB";
 import { ControlBar } from "./components/ControlBar";
+import { GlassCockpit } from "./components/GlassCockpit";
 import {
 	SpatialCanvas,
 	type SpatialCanvasHandle,
@@ -51,11 +51,10 @@ export default function App() {
 		initError,
 		executeStatement,
 		executeQuery,
+		explainQuery,
 	} = useDuckDB();
 
 	const [activeDomainId, setActiveDomainId] = useState<DomainId>("motorsport");
-	const [drawerOpen, setDrawerOpen] = useState(false);
-
 	const activeCartridge = useMemo(
 		() => getCartridgeById(activeDomainId),
 		[activeDomainId],
@@ -64,6 +63,7 @@ export default function App() {
 	const [params, setParams] = useState<Record<string, number>>(() =>
 		activeCartridge ? getDefaultParams(activeCartridge.controls) : {},
 	);
+	const [customSql, setCustomSql] = useState<string | null>(null);
 	const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
 	const [queryError, setQueryError] = useState<string | null>(null);
 	const [isQuerying, setIsQuerying] = useState(false);
@@ -76,24 +76,28 @@ export default function App() {
 		setActiveDomainId(id);
 		const next = getCartridgeById(id);
 		setParams(next ? getDefaultParams(next.controls) : {});
+		setCustomSql(null);
 		setQueryError(null);
 		spatialRef.current?.setHoverIndex(null);
 	}, []);
 
-	const activeSql = useMemo(() => {
+	const cartridgeSql = useMemo(() => {
 		if (!activeCartridge) return "";
 		return activeCartridge.buildQuery(params);
 	}, [activeCartridge, params]);
 
-	// Initialize cartridge tables on first activation and execute live SQL on slider change
+	const activeSql = customSql ?? cartridgeSql;
+
+	// Initialize cartridge tables on first activation and execute active SQL
 	useEffect(() => {
-		if (status !== "ready" || !activeCartridge) {
+		if (status !== "ready" || !activeCartridge || !activeSql) {
 			return;
 		}
 
 		const currentId = ++requestIdRef.current;
 		const cartridge = activeCartridge;
 		const sql = activeSql;
+		const debounceMs = customSql !== null ? 0 : 40;
 
 		const timer = window.setTimeout(async () => {
 			setIsQuerying(true);
@@ -116,16 +120,36 @@ export default function App() {
 					setIsQuerying(false);
 				}
 			}
-		}, 40);
+		}, debounceMs);
 
 		return () => window.clearTimeout(timer);
-	}, [status, activeCartridge, activeSql, executeStatement, executeQuery]);
+	}, [
+		status,
+		activeCartridge,
+		activeSql,
+		customSql,
+		executeStatement,
+		executeQuery,
+	]);
 
 	const handleHoverIndex = useCallback((index: number | null) => {
 		spatialRef.current?.setHoverIndex(index);
 	}, []);
 
+	const handleParamChange = useCallback((id: string, value: number) => {
+		setCustomSql(null);
+		setParams((prev) => ({ ...prev, [id]: value }));
+	}, []);
+
+	const handleResetParams = useCallback(() => {
+		if (!activeCartridge) return;
+		setCustomSql(null);
+		setParams(getDefaultParams(activeCartridge.controls));
+	}, [activeCartridge]);
+
 	const latestTimingMs = queryResult?.executionTimeMs ?? versionTimingMs;
+	const activeTab =
+		DOMAIN_TABS.find((d) => d.id === activeDomainId) ?? DOMAIN_TABS[0];
 
 	return (
 		<div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-950 text-slate-100">
@@ -145,10 +169,8 @@ export default function App() {
 					accentColor={activeCartridge.accentColor}
 					controls={activeCartridge.controls}
 					values={params}
-					onChange={(id, value) =>
-						setParams((prev) => ({ ...prev, [id]: value }))
-					}
-					onReset={() => setParams(getDefaultParams(activeCartridge.controls))}
+					onChange={handleParamChange}
+					onReset={handleResetParams}
 					disabled={status !== "ready"}
 				/>
 			) : (
@@ -168,6 +190,7 @@ export default function App() {
 				<main className="flex-1 min-h-0 flex flex-col lg:flex-row divide-y lg:divide-y-0 lg:divide-x divide-slate-800/80">
 					<section className="w-full lg:w-[40%] h-[42%] lg:h-full p-3.5 flex flex-col min-h-0">
 						<SpatialCanvas
+							key={activeDomainId}
 							ref={spatialRef}
 							config={activeCartridge.spatial}
 							xColumn={activeCartridge.xColumn}
@@ -194,7 +217,7 @@ export default function App() {
 				<main className="flex-1 min-h-0 flex items-center justify-center p-6">
 					<div className="rounded-lg border border-slate-800/80 bg-slate-900/25 px-6 py-5 text-center space-y-1">
 						<p className="text-xs font-medium text-slate-300">
-							{DOMAIN_TABS.find((d) => d.id === activeDomainId)?.codename} Cartridge
+							{activeTab.codename} Cartridge
 						</p>
 						<p className="text-xs font-mono text-slate-500">
 							Implemented in Phase 4
@@ -203,35 +226,24 @@ export default function App() {
 				</main>
 			)}
 
-			{/* Collapsible Glass Cockpit Placeholder */}
-			<footer className="shrink-0 border-t border-slate-800/80 bg-slate-950">
-				<button
-					type="button"
-					onClick={() => setDrawerOpen((o) => !o)}
-					className="w-full h-9 px-4 flex items-center justify-between text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
-				>
-					<span className="inline-flex items-center gap-2 font-mono">
-						<Terminal className="h-3.5 w-3.5 text-slate-500" />
-						<span>Glass Cockpit</span>
-						{activeCartridge && (
-							<span className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
-								{activeCartridge.featureBadge}
-							</span>
-						)}
-					</span>
-					<ChevronUp
-						className={`h-3.5 w-3.5 transition-transform ${
-							drawerOpen ? "rotate-180" : ""
-						}`}
-					/>
-				</button>
-
-				{drawerOpen && (
-					<pre className="h-44 overflow-auto border-t border-slate-800/80 bg-slate-900/30 px-4 py-3 font-mono text-xs text-slate-300">
-						{activeSql || "SELECT version() AS version;"}
-					</pre>
-				)}
-			</footer>
+			<GlassCockpit
+				key={activeDomainId}
+				activeSql={activeSql}
+				executedSql={queryResult?.sql ?? null}
+				executionTimeMs={latestTimingMs}
+				rowCount={queryResult?.rowCount ?? null}
+				featureBadge={activeCartridge?.featureBadge ?? "DuckDB-Wasm"}
+				accentColor={activeCartridge?.accentColor ?? activeTab.accentColor}
+				isCustomSql={customSql !== null}
+				queryError={queryError}
+				isQuerying={isQuerying}
+				onRunCustomSql={(sql) => setCustomSql(sql)}
+				onResetCustomSql={() => {
+					setCustomSql(null);
+					setQueryError(null);
+				}}
+				onExplain={explainQuery}
+			/>
 		</div>
 	);
 }

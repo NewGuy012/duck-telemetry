@@ -69,3 +69,18 @@ input[type="range"].telemetry-slider::-moz-range-thumb {
 	border: 2px solid #020617;
 	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
+
+@keyframes telemetry-flash {
+	0% {
+		background-color: rgba(16, 185, 129, 0.22);
+		color: rgb(110, 231, 183);
+	}
+	100% {
+		background-color: transparent;
+		color: rgb(203, 213, 225);
+	}
+}
+
+.timing-flash {
+	animation: telemetry-flash 380ms ease-out;
+}
