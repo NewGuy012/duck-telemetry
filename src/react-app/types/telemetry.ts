@@ -65,6 +65,20 @@ export interface SpatialConfig {
 }
 
 export type InsightSeverity = "critical" | "warning" | "info";
+export type KpiTone = "neutral" | "positive" | "warning" | "critical";
+
+export interface TelemetryKpi {
+	id: string;
+	label: string;
+	value: string;
+	detail?: string;
+	tone?: KpiTone;
+}
+
+export interface SessionAnalysis {
+	kpis: TelemetryKpi[];
+	insights: EngineeringInsight[];
+}
 
 export interface XRangeFilter {
 	startVal: number;
@@ -138,6 +152,11 @@ export interface DomainConfig {
 		result: QueryResult,
 		params: Record<string, number>,
 	) => EngineeringInsight[];
+	analyzeSession?: (
+		result: QueryResult,
+		params: Record<string, number>,
+		rangeFilter?: XRangeFilter,
+	) => SessionAnalysis;
 	analyzeAlerts?: (
 		result: QueryResult,
 		params: Record<string, number>,
