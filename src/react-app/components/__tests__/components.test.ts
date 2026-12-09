@@ -209,11 +209,13 @@ describe("UI Components & Canvas Helpers", () => {
 				onToggleOpen: noop,
 			}),
 		);
+		expect(spatialHtml).toContain("View:");
 		expect(spatialHtml).toContain("Trajectory");
 		expect(spatialHtml).toContain("Envelope");
 		expect(spatialHtml).toContain("Split");
 		expect(spatialHtml).toContain("flex justify-center");
 		expect(spatialHtml).toContain("1 envelope alerts");
+		expect(spatialHtml.indexOf("View:")).toBeLessThan(spatialHtml.indexOf("Spatial projection mode"));
 		expect(spatialHtml.indexOf("Spatial projection mode")).toBeLessThan(spatialHtml.indexOf("1 envelope alerts"));
 		expect(spatialHtml.indexOf("1 envelope alerts")).toBeLessThan(spatialHtml.indexOf("Color spatial trajectory by metric"));
 

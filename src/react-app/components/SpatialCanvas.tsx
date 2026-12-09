@@ -657,7 +657,10 @@ export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>
 					isOpen && (scatterConfig || hasAlerts || showTrajectory) && (
 						<>
 							{scatterConfig && (
-								<div className="flex justify-center">
+								<div className="flex justify-center items-center gap-2">
+									<span className="text-[10px] font-mono uppercase tracking-[0.12em] text-slate-400 shrink-0 whitespace-nowrap">
+										View:
+									</span>
 									<div role="group" aria-label="Spatial projection mode" className="inline-flex items-center rounded-xs border border-slate-800 bg-slate-950 p-0.5 text-[10px]">
 										{VIEW_MODES.map((m) => (
 											<button
