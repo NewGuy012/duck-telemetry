@@ -69,6 +69,8 @@ bun run deploy    # Deploy to Cloudflare Workers
 
 ## Architecture
 
+For a high-level onboarding guide with system, dependency, query-flow, and rendering diagrams, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ```text
 public/
 └── _headers          # Native Cloudflare static asset CSP, COOP/CORP, HSTS & security headers
